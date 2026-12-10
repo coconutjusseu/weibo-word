@@ -92,6 +92,56 @@ html.wbw-on #wbw-lightbox video {
   counter-reset: none;
 }
 
+/* ---------- 纸面隔离：把页面样式彻底压掉 ----------
+   纸面是挂在微博页面里的，页面的全局规则（p / a / div / span 这类元素选择器）
+   会继续作用到纸面上：行高被放大、段落被塞上下边距、div 被加上 min-height、
+   标题被 -webkit-line-clamp 截断。结果是纸面凭空多出十几到上百像素的空白，
+   而且只跟页面样式有关、跟微博内容无关 —— 这就是"条目间距一直不均匀"的真正原因。
+   本地预览页没有这些全局规则，所以之前在预览页上怎么量都是正常的，测不出来。
+
+   下面把所有元素先复位到浏览器默认（display: revert 让 div→block、span/a→inline），
+   再由后面各条规则按需赋值；一律 !important，保证页面规则压不回来。 */
+#wbw-doc .wbw-flow,
+#wbw-doc .wbw-flow * {
+  box-sizing: border-box !important;
+  display: revert !important;
+  float: none !important;
+  position: static !important;
+  height: auto !important;
+  min-height: 0 !important;
+  max-height: none !important;
+  margin: 0 !important;
+  padding: 0 !important;
+  border: 0 !important;
+  background: transparent !important;
+  box-shadow: none !important;
+  text-align: left !important;
+  text-indent: 0 !important;
+  text-transform: none !important;
+  text-shadow: none !important;
+  letter-spacing: normal !important;
+  word-spacing: normal !important;
+  line-height: normal !important;
+  font-size: inherit !important;
+  font-weight: inherit !important;
+  font-style: normal !important;
+  font-family: inherit !important;
+  color: inherit !important;
+  white-space: normal !important;
+  vertical-align: baseline !important;
+  overflow: visible !important;
+  transform: none !important;
+  zoom: 1 !important;
+  opacity: 1 !important;
+  visibility: visible !important;
+  -webkit-line-clamp: none !important;
+  -webkit-box-orient: horizontal !important;
+}
+#wbw-doc .wbw-flow *::before,
+#wbw-doc .wbw-flow *::after {
+  content: none !important;
+}
+
 /* 条目：间距由这一条规则固定死。上下各 15px、条目之间用 border-top 分隔；
    内部所有块元素的 margin 一律归零（!important 压掉源站样式与浏览器默认），
    条目之间不再有 margin 叠加、也不会有隐形空壳撑高，空白只能来自这里。 */
@@ -202,45 +252,46 @@ html.wbw-on #wbw-lightbox video {
 
 /* 题注：@昵称 */
 #wbw-doc .wbw-head {
-  font-size: 12px;
-  line-height: 1.6;
-  color: #333;
-  font-weight: 600;
-  margin: 0 0 3px;
-  letter-spacing: .1px;
+  font-size: 12px !important;
+  line-height: 1.6 !important;
+  color: #333 !important;
+  font-weight: 600 !important;
+  letter-spacing: .1px !important;
 }
 #wbw-doc .wbw-head .wbw-time {
-  font-weight: 400;
-  color: #9a9a9a;
-  font-size: 11px;
-  margin-left: 7px;
+  font-weight: 400 !important;
+  color: #9a9a9a !important;
+  font-size: 11px !important;
+  margin-left: 7px !important;
 }
 
 /* 用户 id：昵称会改，数字 id 不会。做成灰色小字，
    像文档里的“作者编号”，不抢正文的注意力 */
 #wbw-doc .wbw-head .wbw-uid {
-  font-weight: 400;
-  color: #b0b0b0;
-  font-size: 10.5px;
-  font-family: Consolas, "Courier New", monospace;
-  margin-left: 8px;
-  letter-spacing: 0;
+  font-weight: 400 !important;
+  color: #b0b0b0 !important;
+  font-size: 10.5px !important;
+  font-family: Consolas, "Courier New", monospace !important;
+  margin-left: 8px !important;
+  letter-spacing: 0 !important;
 }
 
 /* 正文：段落间距只由 .wbw-p 一条规则决定（段内 0、段间 8px）。
    旧版 .wbw-p 与 .wbw-body p 两条规则互相覆盖，谁也说不清最终是多少。 */
 #wbw-doc .wbw-body {
-  font-size: 14px;
-  line-height: 1.78;
-  color: #1a1a1a;
-  letter-spacing: .15px;
-  word-break: break-word;
-  text-align: justify;
+  font-size: 14px !important;
+  line-height: 1.78 !important;
+  color: #1a1a1a !important;
+  letter-spacing: .15px !important;
+  word-break: break-word !important;
+  text-align: justify !important;
 }
 #wbw-doc .wbw-body .wbw-p {
   margin: 0 !important;
-  text-indent: 2em;
-  line-height: 1.78;
+  text-indent: 2em !important;
+  line-height: 1.78 !important;
+  text-align: justify !important;
+  color: #1a1a1a !important;
 }
 #wbw-doc .wbw-body .wbw-p + .wbw-p {
   margin-top: 8px !important;
@@ -252,7 +303,7 @@ html.wbw-on #wbw-lightbox video {
 }
 #wbw-doc .wbw-sec > .wbw-p {
   margin: 0 !important;
-  text-indent: 2em;
+  text-indent: 2em !important;
 }
 #wbw-doc .wbw-body a,
 #wbw-doc .wbw-body a * {
@@ -268,25 +319,24 @@ html.wbw-on #wbw-lightbox video {
 
 /* 附件 */
 #wbw-doc .wbw-figs {
-  margin: 4px 0 0;
-  font-size: 12px;
-  color: #9a9a9a;
-  line-height: 1.75;
+  font-size: 12px !important;
+  color: #9a9a9a !important;
+  line-height: 1.75 !important;
 }
 #wbw-doc .wbw-fig {
-  font-size: 12px;
+  font-size: 12px !important;
   color: #0563c1 !important;
   text-decoration: underline !important;
   text-underline-offset: 2px;
   cursor: pointer;
-  margin: 0 10px 0 0;
+  margin: 0 10px 0 0 !important;
 }
 
 /* 长微博的“展开全文”：文档里留给用户点的入口 */
 #wbw-doc .wbw-more {
-  display: inline-block;
-  margin: 3px 0 0;
-  font-size: 12px;
+  display: inline-block !important;
+  margin: 3px 0 0 !important;
+  font-size: 12px !important;
   color: #0563c1 !important;
   text-decoration: underline !important;
   text-underline-offset: 2px;
@@ -295,45 +345,45 @@ html.wbw-on #wbw-lightbox video {
 
 /* 兜底文档（登录页 / 无内容） */
 #wbw-doc .wbw-loading {
-  padding: 46px 0 0;
-  font-size: 13px;
-  color: #9a9a9a;
-  text-align: center;
-  letter-spacing: .3px;
+  padding: 46px 0 0 !important;
+  font-size: 13px !important;
+  color: #9a9a9a !important;
+  text-align: center !important;
+  letter-spacing: .3px !important;
 }
 #wbw-doc .wbw-empty .wbw-notehead {
-  display: flex;
-  justify-content: space-between;
-  font-size: 11.5px;
-  color: #7a7a7a;
-  border-bottom: 1px solid #bfbfbf;
-  padding-bottom: 5px;
-  margin-bottom: 38px;
+  display: flex !important;
+  justify-content: space-between !important;
+  font-size: 11.5px !important;
+  color: #7a7a7a !important;
+  border-bottom: 1px solid #bfbfbf !important;
+  padding-bottom: 5px !important;
+  margin-bottom: 38px !important;
 }
 #wbw-doc .wbw-notetitle {
-  text-align: center;
-  font-size: 21px;
-  font-weight: 700;
-  letter-spacing: 1px;
-  margin: 0 0 34px;
-  line-height: 1.5;
+  text-align: center !important;
+  font-size: 21px !important;
+  font-weight: 700 !important;
+  letter-spacing: 1px !important;
+  margin: 0 0 34px !important;
+  line-height: 1.5 !important;
 }
 /* 兜底文档里的段落（微博正文用 .wbw-body .wbw-p，规则在下面） */
 #wbw-doc .wbw-empty .wbw-p {
   margin: 0 !important;
-  text-indent: 2em;
-  font-size: 14px;
-  line-height: 1.85;
-  text-align: justify;
+  text-indent: 2em !important;
+  font-size: 14px !important;
+  line-height: 1.85 !important;
+  text-align: justify !important;
 }
 #wbw-doc .wbw-empty .wbw-p + .wbw-p {
   margin-top: 8px !important;
 }
 #wbw-doc .wbw-notefoot {
-  margin-top: 40px;
-  text-align: right;
-  font-size: 14px;
-  line-height: 1.9;
+  margin-top: 40px !important;
+  text-align: right !important;
+  font-size: 14px !important;
+  line-height: 1.9 !important;
 }
 
 /* ---------- 窗口外壳 ---------- */

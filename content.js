@@ -1085,11 +1085,21 @@
      旧的 [class*="head-info_name"] 一个都匹配不到，题注于是退化成「@数字」。
      所以昵称按可靠性分四路找：nick-name 属性 → 头像 alt → 主页链接文字 → 旧选择器。 */
   const BAD_NAME = /^(关注|已关注|关注\+|微博|查看更多|更多|收起|展开|置顶|广告|热门|超话|首页|消息|搜索)$/;
+  /* 图片的 alt 里除了昵称，还有徽章/表情码（[博]、[微笑]、[置顶] 这类方括号短码），
+     它们不是人名。以前优先取 alt，就会把「[博]」当成昵称写进题注。 */
+  const CODE_NAME = /^\[[^\[\]]{1,10}\]$/;
 
   function authorOf(card) {
     if (!card) return "";
     const clean = (t) => String(t == null ? "" : t).replace(/\s+/g, " ").trim();
-    const ok = (v) => v && v.length <= 24 && !BAD_NAME.test(v) && !/^\d+$/.test(v);
+    const ok = (v) =>
+      v &&
+      v.length <= 24 &&
+      !BAD_NAME.test(v) &&
+      !CODE_NAME.test(v) &&
+      v.indexOf("[") < 0 &&
+      v.indexOf("]") < 0 &&
+      !/^\d+$/.test(v);
 
     /* ① 节点自带的 nick-name（头像链接、昵称链接都爱带） */
     let list = [];
@@ -1212,7 +1222,10 @@
 
     /* uid 有时比正文晚一轮才出现，补到题注里，不重排整条 */
     const head = sec.querySelector(".wbw-head");
-    if (head && fp.uid && !head.querySelector(".wbw-uid")) {
+    const atNow = head ? head.querySelector(".wbw-at") : null;
+    const atTxt = atNow ? String(atNow.textContent || "") : "";
+    const uidDup = !!(fp.uid && atTxt.indexOf(fp.uid) >= 0);
+    if (head && fp.uid && !uidDup && !head.querySelector(".wbw-uid")) {
       const u = el("span", "wbw-uid", "UID " + fp.uid);
       const at = head.querySelector(".wbw-at");
       if (at && at.nextSibling) head.insertBefore(u, at.nextSibling);
@@ -1238,7 +1251,10 @@
          不再出现「@5924114248  UID 5924114248」这种同一串数字写两遍。 */
       const name = fp.author || (fp.uid ? "用户" + fp.uid : "未署名");
       head.appendChild(el("span", "wbw-at", "@" + name));
-      if (fp.uid && fp.author) head.appendChild(el("span", "wbw-uid", "UID " + fp.uid));
+      /* 昵称本身已经是「用户 + 数字」（微博给新账号自动生成的默认昵称）时，
+         再单独标一遍 UID 就是同一个数字写两次，题注会显得像乱码。 */
+      const uidRepeated = !!(fp.author && fp.uid && name.indexOf(fp.uid) >= 0);
+      if (fp.uid && fp.author && !uidRepeated) head.appendChild(el("span", "wbw-uid", "UID " + fp.uid));
       if (fp.time) head.appendChild(el("span", "wbw-time", fp.time));
       sec.appendChild(head);
     }

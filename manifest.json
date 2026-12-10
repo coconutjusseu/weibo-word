@@ -1,7 +1,7 @@
 {
   "manifest_version": 3,
   "name": "Weibo Document View",
-  "version": "1.9.11",
+  "version": "1.9.12",
   "description": "把微博网页版重排成一份本机 Word 文档：原页面整体隐去，正文重新渲染，图片视频一律折叠成附件。",
   "permissions": [
     "storage"
