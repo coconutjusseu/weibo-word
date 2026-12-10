@@ -1,0 +1,40 @@
+<!DOCTYPE html>
+<html lang="zh-CN">
+<head>
+<meta charset="utf-8">
+<title>微博</title>
+<style>
+  html, body { margin: 0; height: 100%; }
+  body { background: #000; font-family: -apple-system, "Microsoft YaHei", sans-serif; }
+  .LoginHeader { height: 64px; display: flex; align-items: center; padding: 0 40px; }
+  .LoginHeader .logo-text { color: #fff; font-size: 22px; font-weight: 700; letter-spacing: 2px; }
+  .login-main { display: flex; flex-direction: column; align-items: center; justify-content: center; height: 62vh; }
+  .search-bar { width: 640px; height: 46px; border-radius: 23px; background: #fff; display: flex; align-items: center; padding: 0 20px; color: #999; font-size: 14px; }
+  .search-bar .go { background: #ff8200; color: #fff; height: 34px; padding: 0 22px; border-radius: 17px; display: flex; align-items: center; font-size: 13px; margin-left: auto; }
+  .login-panel { display: flex; gap: 40px; padding: 30px 40px; }
+  .promo { width: 320px; background: linear-gradient(160deg,#ffe9d6,#ffd0a8); border-radius: 10px; padding: 22px; color: #d35200; font-size: 17px; font-weight: 700; line-height: 1.6; }
+  .promo .btn { margin-top: 14px; display: inline-block; background: #fff; color: #333; height: 30px; line-height: 30px; padding: 0 18px; border-radius: 15px; font-size: 13px; font-weight: 400; }
+  .feed-blank { width: 520px; height: 200px; background: #fff; border-radius: 8px; }
+</style>
+<!-- document_start -->
+<link rel="stylesheet" href="prehide.css">
+<link rel="stylesheet" href="content.css">
+</head>
+<body>
+
+<div id="app">
+  <div class="LoginHeader">
+    <span class="logo-text">微博</span>
+  </div>
+  <div class="login-main">
+    <div class="search-bar"><span>搜索微博</span><span class="go">搜索</span></div>
+  </div>
+  <div class="login-panel">
+    <div class="feed-blank"></div>
+    <div class="promo">随时随地<br>发现新鲜事<div class="btn">登录/注册</div></div>
+  </div>
+</div>
+
+<script src="content.js"></script>
+</body>
+</html>

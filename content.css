@@ -1,0 +1,769 @@
+/* ============================================================
+   Weibo → Word Camouflage  /  content.css  v4
+   架构：原页面整体隐去 → 我们自己的 DOM 渲染一份 Word 文档
+   ============================================================ */
+
+/* ---------- 全局 ---------- */
+html.wbw-on {
+  background: #e6e6e6 !important;
+}
+html.wbw-on body {
+  background: #e6e6e6 !important;
+  font-family: "DengXian", "等线", "Microsoft YaHei", "PingFang SC", sans-serif !important;
+  -webkit-font-smoothing: antialiased;
+}
+html.wbw-on ::selection {
+  background: #cfe3ff;
+  color: #000;
+}
+
+/* 滚动只该发生在纸面上。页面本身的滚动条藏掉 ——
+   它还在（我们靠它的滚动事件催源页面加载），只是不该被看见 */
+html.wbw-on {
+  scrollbar-width: none;
+}
+html.wbw-on::-webkit-scrollbar {
+  width: 0 !important;
+  height: 0 !important;
+}
+
+/* ---------- 原页面：整体隐去 ----------
+   visibility 负责"不渲染"，opacity:0 兜住"子元素自己又把 visibility 打开"
+   （一个 opacity:0 的父级，整个子树怎么设都是透明的） */
+html.wbw-on [data-wbw-src] {
+  visibility: hidden !important;
+  opacity: 0 !important;
+  pointer-events: none !important;
+}
+html.wbw-on img,
+html.wbw-on video,
+html.wbw-on canvas {
+  visibility: hidden !important;
+}
+html.wbw-on #wbw-lightbox img,
+html.wbw-on #wbw-lightbox video {
+  visibility: visible !important;
+}
+
+/* ---------- 文档层 ---------- */
+#wbw-doc {
+  position: absolute;
+  top: 152px;
+  left: 0;
+  right: 0;
+  z-index: 5;
+  padding: 0 0 40px;
+  font-family: "DengXian", "等线", "Microsoft YaHei", "PingFang SC", sans-serif;
+}
+#wbw-doc.wbw-scroll {
+  position: fixed;
+  top: 152px;
+  left: 0;
+  right: 0;
+  bottom: 22px;
+  overflow-y: auto;
+  overflow-x: hidden;
+}
+#wbw-doc .wbw-paper {
+  width: 860px;
+  max-width: calc(100% - 48px);
+  min-height: 980px;
+  margin: 22px auto 60px;
+  padding: 78px 64px 90px;
+  background: #fff;
+  box-shadow: 0 1px 2px rgba(0, 0, 0, .14), 0 6px 18px rgba(0, 0, 0, .10);
+  box-sizing: border-box;
+  color: #1a1a1a;
+}
+#wbw-doc .wbw-flow {
+  counter-reset: none;
+}
+
+/* 条目 */
+#wbw-doc .wbw-sec {
+  display: block;
+  border-bottom: 1px solid #ededed;
+  padding: 0 0 15px;
+  margin: 0 0 15px;
+}
+#wbw-doc .wbw-sec:last-of-type {
+  border-bottom: 0;
+  margin-bottom: 0;
+  padding-bottom: 0;
+}
+
+/* 标题栏右侧：共享 / 登录 / 账户头像（Word 未登录时就是这个位置） */
+#wbw-shell .wbw-account {
+  margin-left: auto;
+  display: flex;
+  align-items: center;
+  gap: 4px;
+  padding-right: 10px;
+  font-size: 12px;
+  color: #323130;
+}
+#wbw-shell .wbw-share,
+#wbw-shell .wbw-login {
+  height: 22px;
+  display: flex;
+  align-items: center;
+  padding: 0 8px;
+  border: 1px solid transparent;
+  border-radius: 2px;
+  cursor: default;
+  white-space: nowrap;
+}
+#wbw-shell .wbw-share:hover,
+#wbw-shell .wbw-login:hover {
+  background: #e6e4e2;
+  border-color: #d8d6d4;
+}
+#wbw-shell .wbw-avatar {
+  width: 22px;
+  height: 22px;
+  border-radius: 50%;
+  border: 1px solid #c8c6c4;
+  background: #fbfbfa;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  color: #605e5c;
+  margin-left: 2px;
+}
+
+/* 标签行右侧：自动保存 + 搜索框 */
+#wbw-shell .wbw-searchwrap {
+  display: flex;
+  align-items: center;
+  gap: 4px;
+  height: 22px;
+  padding: 0 6px;
+  border: 1px solid #cdcbc9;
+  border-radius: 2px;
+  background: #fff;
+  color: #777;
+  box-sizing: border-box;
+}
+#wbw-shell .wbw-searchwrap input {
+  width: 150px;
+  height: 20px;
+  border: 0;
+  outline: 0;
+  background: transparent;
+  font-family: "Segoe UI", "微软雅黑", sans-serif;
+  font-size: 11.5px;
+  color: #222;
+  padding: 0;
+}
+#wbw-shell .wbw-searchwrap input::placeholder {
+  color: #9a9a9a;
+}
+
+/* 功能区里的"新建"（转发到源页面的发微博） */
+#wbw-shell .wbw-btn.wbw-newdoc {
+  gap: 4px;
+  padding: 0 7px 0 5px;
+  font-size: 12px;
+  color: #323130;
+}
+
+/* 题注：@昵称 */
+#wbw-doc .wbw-head {
+  font-size: 12px;
+  line-height: 1.6;
+  color: #333;
+  font-weight: 600;
+  margin: 0 0 3px;
+  letter-spacing: .1px;
+}
+#wbw-doc .wbw-head .wbw-time {
+  font-weight: 400;
+  color: #9a9a9a;
+  font-size: 11px;
+  margin-left: 7px;
+}
+
+/* 正文 */
+#wbw-doc .wbw-body {
+  font-size: 14px;
+  line-height: 1.78;
+  color: #1a1a1a;
+  letter-spacing: .15px;
+  word-break: break-word;
+  text-align: justify;
+}
+#wbw-doc .wbw-body p {
+  margin: 0 0 6px;
+}
+#wbw-doc .wbw-body a,
+#wbw-doc .wbw-body a * {
+  color: #0563c1 !important;
+  text-decoration: none !important;
+}
+#wbw-doc .wbw-body a:hover {
+  text-decoration: underline !important;
+}
+#wbw-doc .wbw-body br {
+  line-height: 1.78;
+}
+
+/* 附件 */
+#wbw-doc .wbw-figs {
+  margin: 4px 0 0;
+  font-size: 12px;
+  color: #9a9a9a;
+  line-height: 1.75;
+}
+#wbw-doc .wbw-fig {
+  font-size: 12px;
+  color: #0563c1 !important;
+  text-decoration: underline !important;
+  text-underline-offset: 2px;
+  cursor: pointer;
+  margin: 0 10px 0 0;
+}
+
+/* 长微博的“展开全文”：文档里留给用户点的入口 */
+#wbw-doc .wbw-more {
+  display: inline-block;
+  margin: 3px 0 0;
+  font-size: 12px;
+  color: #0563c1 !important;
+  text-decoration: underline !important;
+  text-underline-offset: 2px;
+  cursor: pointer;
+}
+
+/* 互动注脚 */
+#wbw-doc .wbw-meta {
+  font-size: 11px;
+  color: #a3a3a3;
+  margin: 5px 0 0;
+  line-height: 1.5;
+  pointer-events: none;
+}
+
+/* 兜底文档（登录页 / 无内容） */
+#wbw-doc .wbw-loading {
+  padding: 46px 0 0;
+  font-size: 13px;
+  color: #9a9a9a;
+  text-align: center;
+  letter-spacing: .3px;
+}
+#wbw-doc .wbw-empty .wbw-notehead {
+  display: flex;
+  justify-content: space-between;
+  font-size: 11.5px;
+  color: #7a7a7a;
+  border-bottom: 1px solid #bfbfbf;
+  padding-bottom: 5px;
+  margin-bottom: 38px;
+}
+#wbw-doc .wbw-notetitle {
+  text-align: center;
+  font-size: 21px;
+  font-weight: 700;
+  letter-spacing: 1px;
+  margin: 0 0 34px;
+  line-height: 1.5;
+}
+#wbw-doc .wbw-p {
+  margin: 0 0 11px;
+  text-indent: 2em;
+  font-size: 14px;
+  line-height: 1.85;
+  text-align: justify;
+}
+#wbw-doc .wbw-notefoot {
+  margin-top: 40px;
+  text-align: right;
+  font-size: 14px;
+  line-height: 1.9;
+}
+
+/* ---------- 窗口外壳 ---------- */
+#wbw-shell {
+  position: fixed;
+  top: 0;
+  left: 0;
+  right: 0;
+  height: 152px;
+  background: #f3f2f1;
+  z-index: 2147483600;
+  box-sizing: border-box;
+  font-family: "Segoe UI", "微软雅黑", "Microsoft YaHei", sans-serif;
+  font-size: 12.5px;
+  color: #323130;
+  line-height: normal;
+  user-select: none;
+  cursor: default;
+  box-shadow: 0 1px 3px rgba(0, 0, 0, .10);
+}
+#wbw-shell svg {
+  display: block;
+}
+
+/* 标题栏 */
+#wbw-shell .wbw-titlebar {
+  display: flex;
+  align-items: center;
+  height: 32px;
+  padding-left: 8px;
+  box-sizing: border-box;
+}
+#wbw-shell .wbw-qat {
+  display: flex;
+  align-items: center;
+  gap: 1px;
+  padding-right: 10px;
+}
+#wbw-shell .wbw-qat .wbw-qi {
+  width: 26px;
+  height: 24px;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  border-radius: 2px;
+  color: #444;
+}
+#wbw-shell .wbw-qat .wbw-qi:hover {
+  background: #e6e4e2;
+}
+#wbw-shell .wbw-title {
+  display: flex;
+  align-items: center;
+  gap: 7px;
+  font-size: 12.5px;
+  color: #323130;
+  letter-spacing: .1px;
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+#wbw-shell .wbw-wicon {
+  width: 16px;
+  height: 16px;
+  border-radius: 2px;
+  background: #2b579a;
+  color: #fff;
+  font: 700 11px/16px "Segoe UI", sans-serif;
+  text-align: center;
+  flex: 0 0 auto;
+}
+#wbw-shell .wbw-winbtns {
+  margin-left: 0;
+  display: flex;
+  align-self: stretch;
+}
+#wbw-shell .wbw-winbtns .wbw-wb {
+  width: 44px;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  color: #444;
+}
+#wbw-shell .wbw-winbtns .wbw-wb:hover {
+  background: #e6e4e2;
+}
+#wbw-shell .wbw-winbtns .wbw-wb.close:hover {
+  background: #e81123;
+  color: #fff;
+}
+
+/* 标签栏 */
+#wbw-shell .wbw-tabs {
+  display: flex;
+  align-items: stretch;
+  height: 30px;
+  padding: 0 6px;
+  box-sizing: border-box;
+  border-bottom: 1px solid #e2e0de;
+}
+#wbw-shell .wbw-tab {
+  display: flex;
+  align-items: center;
+  padding: 0 12px;
+  font-size: 12.5px;
+  color: #444;
+  border-bottom: 2px solid transparent;
+  margin-bottom: -1px;
+  white-space: nowrap;
+}
+#wbw-shell .wbw-tab.on {
+  color: #2b579a;
+  border-bottom-color: #2b579a;
+  background: #fff;
+  font-weight: 600;
+}
+#wbw-shell .wbw-tab.file {
+  background: #2b579a;
+  color: #fff;
+  padding: 0 18px;
+  margin-right: 3px;
+  font-weight: 600;
+  letter-spacing: .6px;
+}
+/* 分组标签：关注 / 推荐 / 最新微博 / 好友圈
+   放在功能区菜单栏里，样式跟着 Word 标签走，用蓝色下划线区分当前分组 */
+#wbw-shell .wbw-tabsep {
+  flex: 0 0 auto;
+  width: 1px;
+  height: 15px;
+  margin: 7px 6px;
+  background: #d8d6d4;
+}
+#wbw-shell .wbw-feedtab {
+  display: flex;
+  align-items: center;
+  padding: 0 9px;
+  font-size: 12.5px;
+  color: #6b6a68;
+  border-bottom: 2px solid transparent;
+  margin-bottom: -1px;
+  white-space: nowrap;
+  user-select: none;
+}
+#wbw-shell .wbw-feedtab:hover {
+  background: #f3f2f1;
+  color: #323130;
+}
+#wbw-shell .wbw-feedtab.on {
+  color: #2b579a;
+  border-bottom-color: #2b579a;
+  font-weight: 600;
+}
+#wbw-shell .wbw-tabs-right {
+  margin-left: auto;
+  display: flex;
+  align-items: center;
+  gap: 12px;
+  font-size: 11.5px;
+  color: #605e5c;
+  padding-right: 6px;
+}
+#wbw-shell .wbw-autosave {
+  display: flex;
+  align-items: center;
+  gap: 5px;
+}
+#wbw-shell .wbw-switch {
+  width: 26px;
+  height: 14px;
+  border-radius: 7px;
+  background: #2b579a;
+  position: relative;
+}
+#wbw-shell .wbw-switch::after {
+  content: "";
+  position: absolute;
+  top: 2px;
+  right: 2px;
+  width: 10px;
+  height: 10px;
+  border-radius: 50%;
+  background: #fff;
+}
+
+/* 功能区 */
+#wbw-shell .wbw-tools {
+  display: flex;
+  align-items: stretch;
+  height: 90px;
+  background: #f3f2f1;
+  box-sizing: border-box;
+  overflow: hidden;
+  border-bottom: 1px solid #e2e0de;
+}
+#wbw-shell .wbw-group {
+  display: flex;
+  flex-direction: column;
+  justify-content: space-between;
+  padding: 2px 7px 1px;
+  border-right: 1px solid #e0dedc;
+  box-sizing: border-box;
+}
+#wbw-shell .wbw-glabel {
+  font-size: 9.5px;
+  color: #7a7a7a;
+  text-align: center;
+  padding-top: 1px;
+  white-space: nowrap;
+}
+#wbw-shell .wbw-row {
+  display: flex;
+  align-items: center;
+  gap: 1px;
+}
+#wbw-shell .wbw-btn {
+  height: 26px;
+  min-width: 24px;
+  padding: 0 4px;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  border-radius: 2px;
+  color: #3b3b3b;
+  border: 1px solid transparent;
+  box-sizing: border-box;
+}
+#wbw-shell .wbw-btn:hover {
+  background: #e9e7e5;
+  border-color: #d8d6d4;
+}
+#wbw-shell .wbw-btn.txt {
+  font-size: 13px;
+  min-width: 22px;
+}
+#wbw-shell .wbw-btn.txt.b {
+  font-weight: 800;
+}
+#wbw-shell .wbw-btn.txt.i {
+  font-style: italic;
+  font-family: Georgia, "Times New Roman", serif;
+  font-size: 14px;
+}
+#wbw-shell .wbw-btn.txt.u {
+  text-decoration: underline;
+  text-underline-offset: 1px;
+}
+#wbw-shell .wbw-btn.txt.accent {
+  border-bottom: 2px solid #c0392b;
+}
+#wbw-shell .wbw-fontbox {
+  height: 26px;
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  padding: 0 7px;
+  border: 1px solid #cdcbc9;
+  border-radius: 2px;
+  background: #fff;
+  font-size: 12px;
+  color: #222;
+  box-sizing: border-box;
+}
+#wbw-shell .wbw-fontbox .caret {
+  color: #777;
+  font-size: 8px;
+  margin-left: 8px;
+}
+#wbw-shell .wbw-styles {
+  display: flex;
+  flex-direction: column;
+  gap: 1px;
+  padding-bottom: 2px;
+}
+#wbw-shell .wbw-style {
+  font-size: 11.5px;
+  line-height: 15px;
+  padding: 1px 5px;
+  border-left: 2px solid transparent;
+  white-space: nowrap;
+  color: #2b579a;
+  font-family: "DengXian", "等线", serif;
+}
+#wbw-shell .wbw-style.s2 {
+  font-size: 11px;
+}
+#wbw-shell .wbw-style.s3 {
+  font-size: 10.5px;
+  color: #333;
+  font-weight: 600;
+}
+#wbw-shell .wbw-style.s4 {
+  font-size: 10.5px;
+  color: #333;
+}
+
+/* ---------- 附件预览层 ---------- */
+#wbw-lightbox {
+  position: fixed;
+  inset: 0;
+  background: rgba(26, 26, 26, .9);
+  z-index: 2147483601;
+  display: none;
+  align-items: center;
+  justify-content: center;
+  cursor: zoom-out;
+  font-family: "Segoe UI", sans-serif;
+}
+#wbw-lightbox.on {
+  display: flex;
+}
+#wbw-lightbox img,
+#wbw-lightbox video {
+  max-width: 86vw;
+  max-height: 82vh;
+  box-shadow: 0 8px 40px rgba(0, 0, 0, .5);
+  background: #000;
+  visibility: visible !important;
+}
+#wbw-lightbox .wbw-lb-close {
+  position: absolute;
+  top: 14px;
+  right: 20px;
+  color: #eee;
+  font-size: 22px;
+  opacity: .75;
+}
+#wbw-lightbox .wbw-lb-name {
+  position: absolute;
+  left: 20px;
+  bottom: 14px;
+  color: #ccc;
+  font-size: 11.5px;
+}
+#wbw-lightbox .wbw-lb-err {
+  position: absolute;
+  left: 0;
+  right: 0;
+  top: 50%;
+  text-align: center;
+  color: #ddd;
+  font-size: 13px;
+  letter-spacing: .3px;
+  pointer-events: none;
+}
+
+/* ---------- 桌面版状态栏 ---------- */
+#wbw-statusbar {
+  position: fixed;
+  left: 0;
+  right: 0;
+  bottom: 0;
+  height: 22px;
+  background: #f3f2f1;
+  border-top: 1px solid #d9d7d5;
+  color: #444;
+  display: flex;
+  align-items: center;
+  gap: 14px;
+  padding: 0 10px;
+  font-family: "Segoe UI", "微软雅黑", sans-serif;
+  font-size: 11px;
+  z-index: 2147483600;
+  user-select: none;
+}
+#wbw-statusbar .wbw-spacer {
+  margin-left: auto;
+}
+#wbw-statusbar .wbw-views {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  color: #555;
+}
+#wbw-statusbar .wbw-views i {
+  display: block;
+  width: 14px;
+  height: 12px;
+  border: 1px solid #6b6b6b;
+  border-radius: 1px;
+  box-sizing: border-box;
+  font-style: normal;
+}
+#wbw-statusbar .wbw-views i.fill {
+  background: #6b6b6b;
+}
+#wbw-statusbar .wbw-zoom {
+  display: flex;
+  align-items: center;
+  gap: 5px;
+  color: #555;
+}
+#wbw-statusbar .wbw-track {
+  width: 96px;
+  height: 14px;
+  position: relative;
+  display: flex;
+  align-items: center;
+}
+#wbw-statusbar .wbw-track::before {
+  content: "";
+  position: absolute;
+  left: 0;
+  right: 0;
+  height: 2px;
+  background: #c8c6c4;
+}
+#wbw-statusbar .wbw-knob {
+  position: absolute;
+  left: 46%;
+  width: 9px;
+  height: 9px;
+  margin-left: -4px;
+  border-radius: 50%;
+  background: #605e5c;
+}
+#wbw-statusbar .wbw-pct {
+  min-width: 34px;
+  text-align: right;
+}
+
+/* ---------- 老板键 ---------- */
+#wbw-boss {
+  position: fixed;
+  inset: 0;
+  background: #e6e6e6;
+  z-index: 2147483602;
+  display: none;
+  overflow: auto;
+  font-family: "DengXian", "等线", "Microsoft YaHei", sans-serif;
+}
+#wbw-boss.on {
+  display: block;
+}
+#wbw-boss .boss-paper {
+  width: 794px;
+  min-height: 1040px;
+  margin: 22px auto 40px;
+  padding: 90px 96px;
+  background: #fff;
+  box-shadow: 0 1px 2px rgba(0, 0, 0, .14), 0 6px 18px rgba(0, 0, 0, .10);
+  box-sizing: border-box;
+  color: #1a1a1a;
+  font-size: 14.5px;
+  line-height: 1.8;
+}
+#wbw-boss .boss-head {
+  display: flex;
+  justify-content: space-between;
+  font-size: 11.5px;
+  color: #7a7a7a;
+  border-bottom: 1px solid #bfbfbf;
+  padding-bottom: 5px;
+  margin-bottom: 34px;
+}
+#wbw-boss .boss-title {
+  text-align: center;
+  font-size: 22px;
+  font-weight: 700;
+  letter-spacing: 1px;
+  margin: 0 0 8px;
+}
+#wbw-boss .boss-sub {
+  text-align: center;
+  font-size: 12px;
+  color: #777;
+  margin-bottom: 30px;
+}
+#wbw-boss p {
+  margin: 0 0 10px;
+  text-indent: 2em;
+  text-align: justify;
+}
+#wbw-boss p.noindent {
+  text-indent: 0;
+  font-weight: 700;
+  margin-top: 16px;
+}
+
+/* ---------- 关闭时 ---------- */
+html:not(.wbw-on) #wbw-shell,
+html:not(.wbw-on) #wbw-statusbar,
+html:not(.wbw-on) #wbw-lightbox,
+html:not(.wbw-on) #wbw-boss,
+html:not(.wbw-on) #wbw-doc {
+  display: none !important;
+}

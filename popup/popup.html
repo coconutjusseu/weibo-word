@@ -1,0 +1,68 @@
+<!DOCTYPE html>
+<html lang="zh-CN">
+<head>
+<meta charset="utf-8">
+<style>
+  :root { color-scheme: light; }
+  * { box-sizing: border-box; }
+  body {
+    width: 268px; margin: 0; padding: 14px 14px 12px;
+    font-family: "Segoe UI", "等线", "Microsoft YaHei", sans-serif;
+    font-size: 13px; color: #252525; background: #fff;
+  }
+  .head { display: flex; align-items: center; gap: 8px; margin-bottom: 12px; }
+  .logo {
+    width: 26px; height: 26px; border-radius: 5px; background: #2b579a;
+    color: #fff; font: 700 15px/26px "Segoe UI", sans-serif; text-align: center;
+    letter-spacing: .5px;
+  }
+  .title { font-weight: 600; font-size: 13.5px; }
+  .sub { font-size: 11px; color: #8a8a8a; margin-top: 1px; }
+  .row { display: flex; align-items: center; justify-content: space-between; padding: 7px 0; border-top: 1px solid #f0f0f0; }
+  .row:first-of-type { border-top: 0; }
+  .label { color: #4a4a4a; }
+  .val { color: #2b579a; font-weight: 600; font-variant-numeric: tabular-nums; }
+  .warn { color: #b3261e; }
+  button {
+    width: 100%; margin-top: 6px; padding: 8px 10px; border-radius: 4px;
+    border: 1px solid #d0d0d0; background: #fafafa; color: #222;
+    font: 500 12.5px/1.2 "Segoe UI", "等线", sans-serif; cursor: pointer;
+  }
+  button:hover { background: #f0f0f0; }
+  button.primary { background: #2b579a; border-color: #2b579a; color: #fff; }
+  button.primary:hover { background: #244b86; }
+  button:disabled { opacity: .45; cursor: not-allowed; }
+  .keys { margin-top: 10px; padding-top: 9px; border-top: 1px solid #f0f0f0; font-size: 11px; color: #8a8a8a; line-height: 1.7; }
+  kbd {
+    font-family: Consolas, monospace; font-size: 10.5px; color: #444;
+    border: 1px solid #ddd; border-bottom-width: 2px; border-radius: 3px;
+    padding: 0 4px; background: #fafafa;
+  }
+</style>
+</head>
+<body>
+  <div class="head">
+    <div class="logo">W</div>
+    <div>
+      <div class="title">文档视图</div>
+      <div class="sub" id="host">检测中…</div>
+    </div>
+  </div>
+
+  <div class="row"><span class="label">文档视图模式</span><span class="val" id="state">—</span></div>
+  <div class="row"><span class="label">已识别条目</span><span class="val" id="count">—</span></div>
+  <div class="row"><span class="label">源页面条目</span><span class="val" id="src">—</span></div>
+  <div class="row"><span class="label">滚动容器</span><span class="val" id="scr">—</span></div>
+  <div class="row"><span class="label">已折叠附件</span><span class="val" id="figs">—</span></div>
+  <div class="row"><span class="label">重复已合并</span><span class="val" id="dups">—</span></div>
+
+  <button class="primary" id="toggle" disabled>切换视图（Alt + X）</button>
+  <button id="boss" disabled>打开遮罩（Alt + B）</button>
+
+  <div class="keys">
+    <kbd>Alt</kbd> + <kbd>X</kbd> 切换　<kbd>Alt</kbd> + <kbd>B</kbd> 遮罩　<kbd>Esc</kbd> 关预览
+  </div>
+
+  <script src="popup.js"></script>
+</body>
+</html>

@@ -1,0 +1,343 @@
+<!DOCTYPE html>
+<html lang="zh-CN">
+<head>
+<meta charset="utf-8">
+<title>微博 · 首页</title>
+<style>
+  /* 只模拟微博页面骨架（含 logo、橙色按钮、浮动发帖、热搜），排版交给 content.css */
+  html, body { margin: 0; padding: 0; }
+  body {
+    background: #f4f5f6;
+    font-family: -apple-system, "Microsoft YaHei", sans-serif;
+    font-size: 14px;
+    color: #333;
+  }
+  .MainHeader_box {
+    position: fixed; top: 0; left: 0; right: 0; height: 60px;
+    background: #fff; border-bottom: 1px solid #eee;
+    display: flex; align-items: center; gap: 20px; padding: 0 26px;
+    font-size: 14px; color: #555; z-index: 900; box-sizing: border-box;
+  }
+  .Logo_box { display: flex; align-items: center; }
+  .Logo_link { display: block; line-height: 0; }
+  .Logo_icon { width: 28px; height: 28px; }
+  .head-text-logo { color: #e6162d; font-weight: 700; font-size: 19px; letter-spacing: 1px; }
+  .nav-item { color: #555; }
+  .search-box { margin-left: auto; display: flex; align-items: center; gap: 4px; }
+  .search-box input {
+    width: 190px; height: 30px; border: 1px solid #eee; border-radius: 16px;
+    padding: 0 12px; background: #f7f7f7; font-size: 12.5px; color: #999;
+  }
+  .Search_btn { width: 28px; height: 28px; border: 0; background: #f7f7f7; border-radius: 50%; }
+  .Post_btn {
+    height: 30px; padding: 0 16px; border-radius: 16px;
+    background: #ff8200; color: #fff; font-size: 13px; font-weight: 500;
+    display: flex; align-items: center;
+  }
+  .layout { display: flex; gap: 18px; justify-content: center; padding: 78px 18px 80px; align-items: flex-start; }
+  aside { width: 168px; background: #fff; border-radius: 12px; padding: 14px; font-size: 13px; color: #888; }
+  .left-nav div, .right-col div { padding: 7px 0; }
+  .hot-title { color: #e6162d !important; font-weight: 600; }
+  main { width: 700px; flex: 0 0 700px; }
+  .publish-box {
+    background: #fff; border-radius: 12px; padding: 16px 18px; margin-bottom: 12px; color: #999;
+    display: flex; align-items: center; justify-content: space-between;
+  }
+  .home-tabs {
+    display: flex; gap: 20px; align-items: center;
+    background: #fff; border-radius: 12px 12px 0 0; padding: 0 18px;
+    height: 44px; margin-bottom: 12px; font-size: 14px; color: #666;
+  }
+  .Home_tab_item { height: 44px; display: flex; align-items: center; border-bottom: 2px solid transparent; }
+  .Home_tab_item.is-active { color: #e6162d; font-weight: 600; border-bottom-color: #e6162d; }
+  .Publish_btn { height: 30px; padding: 0 18px; border: 0; border-radius: 16px; background: #ff8200; color: #fff; font-size: 13px; }
+  article { background: #fff; border-radius: 12px; padding: 16px; margin-bottom: 12px; }
+  .head { display: flex; gap: 10px; align-items: center; margin-bottom: 10px; }
+  .Avatar_pic { width: 40px; height: 40px; border-radius: 50%; }
+  .head-info_name { color: #333; font-weight: 600; text-decoration: none; margin-right: 8px; }
+  .head-info_time { color: #939393; font-size: 12px; }
+  .vbadge { margin-left: 6px; font-size: 11px; color: #ff8200; border: 1px solid #ffd9b3; border-radius: 3px; padding: 0 4px; }
+  .Follow_btn { margin-left: auto; height: 26px; padding: 0 12px; border: 0; border-radius: 14px; background: #ff8200; color: #fff; font-size: 12px; }
+  .detail_wbtext { line-height: 1.65; }
+  .detail_wbtext img.emoticon { width: 18px; height: 18px; vertical-align: -3px; }
+  .woo-picture { display: grid; grid-template-columns: repeat(3, 1fr); gap: 4px; margin-top: 10px; }
+  .woo-picture img { width: 100%; aspect-ratio: 1; object-fit: cover; border-radius: 4px; }
+  .woo-video { margin-top: 10px; border-radius: 6px; overflow: hidden; background: #000; }
+  .woo-video video { width: 100%; display: block; }
+  .lazy-shot { margin-top: 10px; }
+  .lazy-shot img { width: 100%; border-radius: 4px; }
+  .toolbar_item { display: flex; gap: 40px; color: #939393; font-size: 12.5px; margin-top: 12px; padding-top: 10px; border-top: 1px solid #f2f2f2; }
+  .site-foot { padding: 18px 2px; color: #999; font-size: 12px; }
+  .load-more { padding: 6px 2px 2px; }
+  .More_btn { height: 30px; padding: 0 16px; border: 0; border-radius: 15px; background: #f4f5f6; color: #666; font-size: 12.5px; }
+  .fab-post {
+    position: fixed; right: 34px; bottom: 32px; width: 54px; height: 54px;
+    border-radius: 50%; background: #ff8200; color: #fff; font-size: 12.5px;
+    display: flex; align-items: center; justify-content: center; text-align: center;
+    box-shadow: 0 4px 14px rgba(255,130,0,.4); z-index: 950;
+  }
+</style>
+<!-- document_start 阶段先藏媒体（模拟真实注入顺序） -->
+<link rel="stylesheet" href="prehide.css">
+<link rel="stylesheet" href="content.css">
+</head>
+<body>
+
+<div id="app">
+  <div class="MainHeader_box">
+    <div class="Logo_box">
+      <a class="Logo_link" href="//weibo.com/" aria-label="微博">
+        <svg class="Logo_icon" width="28" height="28" viewBox="0 0 28 28" aria-label="微博"><title>微博</title>
+          <ellipse cx="14" cy="15" rx="11" ry="8" fill="#e6162d"></ellipse>
+          <circle cx="14" cy="15" r="5" fill="#fff"></circle>
+        </svg>
+      </a>
+      <span class="head-text-logo">微博</span>
+    </div>
+    <span class="nav-item">首页</span><span class="nav-item">热门</span><span class="nav-item">视频</span>
+    <div class="search-box">
+      <input placeholder="搜你想看的">
+      <button class="Search_btn" aria-label="搜索"></button>
+    </div>
+    <div class="Post_btn" role="button">发微博</div>
+  </div>
+
+  <div class="layout">
+    <aside class="left-nav">
+      <div>关注</div><div>热门</div><div>视频</div><div>话题</div><div>榜单</div>
+    </aside>
+
+    <main>
+      <div class="publish-box">
+        <span>有什么新鲜事想分享给大家？</span>
+        <button class="Publish_btn">发布</button>
+      </div>
+
+      <div class="home-tabs" role="tablist">
+        <div class="Home_tab_item is-active" role="tab" aria-selected="true">关注</div>
+        <div class="Home_tab_item" role="tab" aria-selected="false">推荐</div>
+        <div class="Home_tab_item" role="tab" aria-selected="false">最新微博</div>
+        <div class="Home_tab_item" role="tab" aria-selected="false">好友圈</div>
+      </div>
+
+      <div class="feed-list">
+
+        <article class="Feed_wrap_7d1f">
+          <div class="head">
+            <img class="Avatar_pic" src="data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' width='80' height='80'%3E%3Crect width='80' height='80' fill='%23a8b8c8'/%3E%3C/svg%3E" alt="">
+            <div>
+              <a class="head-info_name" href="#">刀塔宝宝</a>
+              <span class="head-info_time">12-09 14:22 来自 iPhone 15 Pro</span>
+            </div>
+            <button class="Follow_btn">关注</button>
+          </div>
+          <div class="detail_wbtext_9a2c">
+            今天下午的会开到六点半，出来天已经黑透了。前台小姑娘说楼上还有人没走，整个楼层就剩两盏灯。路过茶水间顺手把咖啡机洗了，擦干手的时候突然觉得，这一天好像也就这么过去了。
+          </div>
+          <div class="toolbar_item"><span>转发 12</span><span>评论 8</span><span>赞 340</span><i class="woo-font woo-font--like"></i></div>
+        </article>
+
+        <article class="Feed_wrap_3e8b">
+          <div class="head">
+            <img class="Avatar_pic" src="data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' width='80' height='80'%3E%3Crect width='80' height='80' fill='%23c8b8a8'/%3E%3C/svg%3E" alt="">
+            <div>
+              <a class="head-info_name" href="#">珠海天气</a>
+              <span class="head-info_time">12-09 11:05 来自 微博网页版</span>
+            </div>
+            <button class="Follow_btn">关注</button>
+          </div>
+          <div class="detail_wbtext_5c1d">
+            【未来三天多云为主，早晚温差加大】受弱冷空气补充影响，我市早晚气温小幅下降，最低气温 15℃ 左右，白天最高 23℃。请注意适时增减衣物。<a href="#">#珠海天气#</a>
+          </div>
+          <div class="woo-picture">
+            <img src="data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' width='360' height='360'%3E%3Crect width='360' height='360' fill='%23b9c8d8'/%3E%3C/svg%3E" alt="">
+            <img src="data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' width='360' height='360'%3E%3Crect width='360' height='360' fill='%23c4d3c0'/%3E%3C/svg%3E" alt="">
+            <img src="data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' width='360' height='360'%3E%3Crect width='360' height='360' fill='%23d8c3c3'/%3E%3C/svg%3E" alt="">
+          </div>
+          <div class="toolbar_item"><span>转发 86</span><span>评论 24</span><span>赞 512</span></div>
+        </article>
+
+        <article class="Feed_wrap_1a77">
+          <div class="head">
+            <img class="Avatar_pic" src="data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' width='80' height='80'%3E%3Crect width='80' height='80' fill='%23a0b0a8'/%3E%3C/svg%3E" alt="">
+            <div>
+              <a class="head-info_name" href="#">珠海大剧院</a>
+              <span class="head-info_time">12-08 19:12 来自 微博视频号</span>
+              <span class="vbadge">微博视频号</span>
+            </div>
+            <button class="Follow_btn">关注</button>
+          </div>
+          <div class="detail_wbtext_77aa">
+            昨晚的返场，第三排有位观众一直跟着哼，指挥回头笑了一下。现场版和录音室的差别大概就在这些地方。
+          </div>
+          <div class="woo-video">
+            <video poster="data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' width='480' height='270'%3E%3Crect width='480' height='270' fill='%23223'/%3E%3C/svg%3E" controls>
+              <source src="https://example.com/concert.mp4" type="video/mp4">
+            </video>
+          </div>
+          <div class="toolbar_item"><span>转发 41</span><span>评论 9</span><span>赞 268</span></div>
+        </article>
+
+        <article class="Feed_wrap_6a4c">
+          <div class="head">
+            <img class="Avatar_pic" src="data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' width='80' height='80'%3E%3Crect width='80' height='80' fill='%23b0b0d0'/%3E%3C/svg%3E" alt="">
+            <div>
+              <a class="head-info_name" href="#">财务小课堂</a>
+              <span class="head-info_time">12-08 20:41 来自 微博网页版</span>
+            </div>
+            <button class="Follow_btn">关注</button>
+          </div>
+          <div class="detail_wbtext_1f7e">
+            年底报销集中在 12 月中下旬，建议大家按费用发生时间顺序整理单据：先差旅、再会议、最后零星采购。同一事项的发票、审批单、行程单尽量钉在一起，附一张手写说明，能省掉来回两三趟的时间。
+            <img class="emoticon" alt="[笑cry]" src="data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' width='18' height='18'%3E%3Ccircle cx='9' cy='9' r='9' fill='%23f2d98c'/%3E%3C/svg%3E">
+            扫描件按「年月 + 事项」命名。
+          </div>
+          <div class="lazy-shot">
+            <img data-src="data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' width='640' height='420'%3E%3Crect width='640' height='420' fill='%23cfd8dc'/%3E%3C/svg%3E" alt="报销流程示意">
+          </div>
+          <div class="toolbar_item"><span>转发 203</span><span>评论 41</span><span>赞 1.2 万</span></div>
+        </article>
+
+        <!-- 长微博 A：折叠正文 + 另一个 hidden 的“完整正文”节点。
+             完整文本能直接从 DOM 里读到，不需要点展开。 -->
+        <article class="Feed_wrap_9f2b">
+          <div class="head">
+            <img class="Avatar_pic" src="data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' width='80' height='80'%3E%3Crect width='80' height='80' fill='%23d0c8b0'/%3E%3C/svg%3E" alt="">
+            <div>
+              <a class="head-info_name" href="#">长文博主</a>
+              <span class="head-info_time">12-08 21:30 来自 微博网页版</span>
+            </div>
+            <button class="Follow_btn">关注</button>
+          </div>
+          <div class="detail_wbtext_9f2b" node-type="feed_list_content">
+            写了一年公众号，最想说的其实是这件事：不要为了更新而更新。刚开始那阵子我给自己定了每周三篇的目标，坚持了两个月，写出来的东西连自己都不想回头读第二遍……
+          </div>
+          <div class="detail_wbtext_full_9f2b" node-type="feed_list_content_full" style="display:none">
+            写了一年公众号，最想说的其实是这件事：不要为了更新而更新。刚开始那阵子我给自己定了每周三篇的目标，坚持了两个月，写出来的东西连自己都不想回头读第二遍。后来把频率降到每周一篇，反而每篇都能改三稿。读者记不住你写了多少篇，只记得哪一篇说到他心里去了。所以这一年真正写完并且愿意署名的，加起来不到三十篇，但其中至少有五篇，我到现在还会自己翻出来看。如果要说经验，只有一句：把“按时交”换成“值得发”，剩下的交给时间。
+          </div>
+          <div class="toolbar_item"><span>转发 512</span><span>评论 138</span><span>赞 2.4 万</span></div>
+        </article>
+
+        <!-- 长微博 B：只有截断正文 + “展开全文”链接，点一下才补全。
+             用来验证“自动点展开 + 就地替换正文”。 -->
+        <article class="Feed_wrap_4c81">
+          <div class="head">
+            <img class="Avatar_pic" src="data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' width='80' height='80'%3E%3Crect width='80' height='80' fill='%23c0cdd8'/%3E%3C/svg%3E" alt="">
+            <div>
+              <a class="head-info_name" href="#">项目管理笔记</a>
+              <span class="head-info_time">12-08 09:47 来自 iPhone 15</span>
+            </div>
+            <button class="Follow_btn">关注</button>
+          </div>
+          <div class="detail_wbtext_4c81" node-type="feed_list_content">
+            复盘了一下今年做的四个项目，发现问题几乎都出在同一个地方：需求确认阶段没把“谁有权说不”写清楚。三个部门都能提意见，但没人能拍板，于是每次评审都变成讨论会，会后各自回去改一版……
+            <a href="#" class="expand-full" action-type="feed_list_expand">展开全文</a>
+          </div>
+          <div class="toolbar_item"><span>转发 67</span><span>评论 19</span><span>赞 890</span></div>
+        </article>
+
+        <!-- 重复条：源页面把同一条微博挂了两份 DOM（推荐流的二次曝光）。
+             文档里应该只出现一次。 -->
+        <article class="Feed_wrap_dup21">
+          <div class="head">
+            <img class="Avatar_pic" src="data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' width='80' height='80'%3E%3Crect width='80' height='80' fill='%23a8b8c8'/%3E%3C/svg%3E" alt="">
+            <div>
+              <a class="head-info_name" href="#">刀塔宝宝</a>
+              <span class="head-info_time">12-09 14:22 来自 iPhone 15 Pro</span>
+            </div>
+          </div>
+          <div class="detail_wbtext_dup21">
+            今天下午的会开到六点半，出来天已经黑透了。前台小姑娘说楼上还有人没走，整个楼层就剩两盏灯。路过茶水间顺手把咖啡机洗了，擦干手的时候突然觉得，这一天好像也就这么过去了。
+          </div>
+          <div class="toolbar_item"><span>转发 3</span><span>评论 1</span><span>赞 22</span></div>
+        </article>
+
+        <footer class="site-foot">© 2026 微博 版权所有</footer>
+
+        <div class="load-more"><button class="More_btn">加载更多</button></div>
+
+      </div>
+    </main>
+
+    <aside class="right-col">
+      <div class="hot-title">微博热搜</div><div>正在热议</div><div>关注推荐</div>
+    </aside>
+  </div>
+
+  <div class="fab-post" role="button">＋ 发微博</div>
+</div>
+
+<script>
+  /* 模拟微博自己的行为：切换分组会整批换掉卡片；点“加载更多”追加两条。
+     放在 content.js 之前，好让脚本接管时源页面已经有这些交互。 */
+  (function () {
+    var tabs = document.querySelectorAll(".Home_tab_item");
+    var list = document.querySelector(".feed-list");
+    Array.prototype.forEach.call(tabs, function (tab) {
+      tab.addEventListener("click", function () {
+        Array.prototype.forEach.call(tabs, function (t) {
+          t.classList.remove("is-active");
+          t.setAttribute("aria-selected", "false");
+        });
+        tab.classList.add("is-active");
+        tab.setAttribute("aria-selected", "true");
+
+        Array.prototype.slice.call(list.querySelectorAll("article")).forEach(function (a) {
+          a.remove();
+        });
+        var art = document.createElement("article");
+        art.className = "Feed_wrap_sw_" + Math.random().toString(36).slice(2, 7);
+        var name = tab.textContent;
+        art.innerHTML =
+          '<div class="head"><img class="Avatar_pic" src="data:image/svg+xml,%3Csvg xmlns=%22http://www.w3.org/2000/svg%22 width=%2280%22 height=%2280%22%3E%3Crect width=%2280%22 height=%2280%22 fill=%22%23c9c2d8%22/%3E%3C/svg%3E" alt="">' +
+          '<div><a class="head-info_name" href="#">' + name + '流里的作者</a>' +
+          '<span class="head-info_time">12-09 16:10 来自 微博网页版</span></div>' +
+          '<button class="Follow_btn">关注</button></div>' +
+          '<div class="detail_wbtext_sw">切换到「' + name + '」之后的第一条内容，用来验证分组切换有没有把文档整篇重排。</div>' +
+          '<div class="toolbar_item"><span>转发 2</span><span>评论 0</span><span>赞 11</span></div>';
+        list.insertBefore(art, list.firstChild);
+      });
+    });
+
+    /* 长微博的“展开全文”：点一下把后半段补进正文（模拟微博的行为） */
+    var expanders = document.querySelectorAll(".expand-full");
+    Array.prototype.forEach.call(expanders, function (a) {
+      a.addEventListener("click", function (ev) {
+        ev.preventDefault();
+        var box = a.parentElement;
+        var more = document.createElement("span");
+        more.textContent =
+          "第二年我们换成“一个需求一个责任人”，决议只在会上做一次，会后只允许补充材料不许改结论，评审时长从平均两小时压到四十分钟。还有一点：把决策记录写进共享文档，谁改过什么一目了然。";
+        box.insertBefore(more, a);
+        a.remove();
+      });
+    });
+
+    var more = document.querySelector(".More_btn");
+    if (more) {
+      var round = 0;
+      more.addEventListener("click", function () {
+        round++;
+        if (round > 6) {
+          more.remove();
+          return;
+        }
+        for (var i = 0; i < 2; i++) {
+          var art = document.createElement("article");
+          art.className = "Feed_wrap_more" + round + "_" + i;
+          art.innerHTML =
+            '<div class="head"><img class="Avatar_pic" src="data:image/svg+xml,%3Csvg xmlns=%22http://www.w3.org/2000/svg%22 width=%2280%22 height=%2280%22%3E%3Crect width=%2280%22 height=%2280%22 fill=%22%23b8c9c2%22/%3E%3C/svg%3E" alt="">' +
+            '<div><a class="head-info_name" href="#">续加载的作者 ' + round + "-" + i + '</a>' +
+            '<span class="head-info_time">12-09 15:0' + i + ' 来自 微博网页版</span></div></div>' +
+            '<div class="detail_wbtext_more">这是第 ' + round + ' 轮滚动加载追加进来的内容，用来验证拉到底之后新内容能不能立刻排进文档。</div>' +
+            '<div class="toolbar_item"><span>转发 1</span><span>评论 0</span><span>赞 3</span></div>';
+          list.insertBefore(art, document.querySelector(".site-foot"));
+        }
+      });
+    }
+  })();
+</script>
+
+<script src="content.js"></script>
+</body>
+</html>

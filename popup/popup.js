@@ -1,0 +1,79 @@
+/* popup */
+const $ = (s) => document.querySelector(s);
+
+let tabId = null;
+
+function setEnabledUI(ok) {
+  $("#toggle").disabled = !ok;
+  $("#boss").disabled = !ok;
+}
+
+async function getTab() {
+  const tabs = await chrome.tabs.query({ active: true, currentWindow: true });
+  return tabs && tabs[0];
+}
+
+function send(msg) {
+  return new Promise((resolve) => {
+    if (tabId == null) return resolve(null);
+    try {
+      chrome.tabs.sendMessage(tabId, msg, (res) => {
+        if (chrome.runtime.lastError) return resolve(null);
+        resolve(res || null);
+      });
+    } catch (e) {
+      resolve(null);
+    }
+  });
+}
+
+async function refresh() {
+  const tab = await getTab();
+  if (!tab || tab.id == null) return;
+  tabId = tab.id;
+
+  const url = tab.url || "";
+  const isWeibo = /^https?:\/\/(www\.|s\.)?weibo\.com\//.test(url);
+  $("#host").textContent = isWeibo ? "已注入当前页" : "当前页面不支持文档视图";
+
+  const st = await send("wbw-status");
+  if (!st) {
+    setEnabledUI(false);
+    $("#state").textContent = isWeibo ? "未注入" : "—";
+    $("#count").textContent = "—";
+    $("#src").textContent = "—";
+    $("#scr").textContent = "—";
+    $("#figs").textContent = "—";
+    $("#dups").textContent = "—";
+    $("#host").className = "sub warn";
+    if (isWeibo) $("#host").textContent = "请刷新页面后重试";
+    return;
+  }
+  $("#host").className = "sub";
+  $("#state").textContent = st.on ? "已开启" : "已关闭";
+  $("#count").textContent = st.count || 0;
+  $("#src").textContent = st.src == null ? "—" : st.src;
+  $("#scr").textContent = st.scr == null ? "—" : st.scr;
+  $("#figs").textContent = st.figs || 0;
+  $("#dups").textContent = st.dups || 0;
+  setEnabledUI(true);
+}
+
+$("#toggle").addEventListener("click", async () => {
+  const st = await send("wbw-toggle");
+  if (st) {
+    $("#state").textContent = st.on ? "已开启" : "已关闭";
+    $("#count").textContent = st.count || 0;
+    $("#src").textContent = st.src == null ? "—" : st.src;
+    $("#scr").textContent = st.scr == null ? "—" : st.scr;
+    $("#figs").textContent = st.figs || 0;
+    $("#dups").textContent = st.dups || 0;
+  }
+});
+
+$("#boss").addEventListener("click", async () => {
+  await send("wbw-boss");
+  window.close();
+});
+
+refresh();

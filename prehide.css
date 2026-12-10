@@ -1,0 +1,34 @@
+/* ============================================================
+   Weibo → Word 伪装 / prehide.css
+   document_start 注入：第一帧就把所有图片、视频藏起来，
+   避免页面加载过程中闪一下缩略图。
+   扩展关闭（html[data-wbw-off]）时自动失效。
+   ============================================================ */
+
+html:not([data-wbw-off]) img,
+html:not([data-wbw-off]) video,
+html:not([data-wbw-off]) canvas {
+  visibility: hidden !important;
+}
+
+/* 我们自己造的预览层要能看见 */
+html:not([data-wbw-off]) #wbw-lightbox img,
+html:not([data-wbw-off]) #wbw-lightbox video {
+  visibility: visible !important;
+}
+
+/* 图片容器的底色（灰块）也别露出来 */
+html:not([data-wbw-off]) [class*="picture"],
+html:not([data-wbw-off]) [class*="Picture"],
+html:not([data-wbw-off]) [class*="video"],
+html:not([data-wbw-off]) figure {
+  background-image: none !important;
+}
+
+/* 微博 logo / 品牌字容器：第一帧就不出现，不给"闪一下"的机会 */
+html:not([data-wbw-off]) [class*="Logo"],
+html:not([data-wbw-off]) [class*="logo"],
+html:not([data-wbw-off]) [class*="Brand"][class*="box"],
+html:not([data-wbw-off]) [aria-label*="微博"] {
+  visibility: hidden !important;
+}
