@@ -12,8 +12,6 @@ let tabId = null;
 function setEnabledUI(ok) {
   $("#toggle").disabled = !ok;
   $("#boss").disabled = !ok;
-  $("#diag").disabled = !ok;
-  $("#diagcard").disabled = !ok;
 }
 
 async function getTab() {
@@ -88,28 +86,6 @@ $("#toggle").addEventListener("click", async () => {
 $("#boss").addEventListener("click", async () => {
   await send("wbw-boss");
   window.close();
-});
-
-$("#diag").addEventListener("click", async () => {
-  const res = await send("wbw-diagnose");
-  const box = $("#diagout");
-  const text = res && res.report ? res.report : "未拿到诊断结果（请确认在微博页且已刷新）";
-  box.value = text;
-  box.style.display = "block";
-  box.focus();
-  box.select();
-  try { document.execCommand("copy"); } catch (e) {}
-});
-
-$("#diagcard").addEventListener("click", async () => {
-  const res = await send("wbw-diagnose-card");
-  const box = $("#diagout");
-  const text = res && res.report ? res.report : "未拿到诊断结果（请确认在微博页且已刷新）";
-  box.value = text;
-  box.style.display = "block";
-  box.focus();
-  box.select();
-  try { document.execCommand("copy"); } catch (e) {}
 });
 
 refresh();

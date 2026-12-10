@@ -92,18 +92,37 @@ html.wbw-on #wbw-lightbox video {
   counter-reset: none;
 }
 
-/* 条目：间距固定、每篇一致。旧版 padding 与 margin 叠加，再加上源页面
-   克隆进来的空节点撑高，造成微博之间忽大忽小的空白；现在只留一道分隔线和一段固定留白。 */
+/* 条目：间距由这一条规则固定死。上下各 15px、条目之间用 border-top 分隔；
+   内部所有块元素的 margin 一律归零（!important 压掉源站样式与浏览器默认），
+   条目之间不再有 margin 叠加、也不会有隐形空壳撑高，空白只能来自这里。 */
 #wbw-doc .wbw-sec {
   display: block;
-  border-bottom: 1px solid #f0f0f0;
-  padding: 0 0 12px;
-  margin: 0 0 12px;
+  margin: 0 !important;
+  padding: 15px 0 !important;
+  border: 0 !important;
+  border-top: 1px solid #f0f0f0 !important;
 }
-#wbw-doc .wbw-sec:last-of-type {
-  border-bottom: 0;
-  margin-bottom: 0;
-  padding-bottom: 0;
+#wbw-doc .wbw-sec:first-child {
+  border-top: 0 !important;
+  padding-top: 0 !important;
+}
+#wbw-doc .wbw-sec > * {
+  margin-top: 0 !important;
+  margin-bottom: 0 !important;
+}
+#wbw-doc .wbw-sec > * + * {
+  margin-top: 6px !important;
+}
+/* 文档内查找（Alt + Q）：没命中的条目从纸面上撤掉，命中数显示在状态栏 */
+#wbw-doc .wbw-sec.wbw-off {
+  display: none !important;
+}
+/* 纸面上只允许条目本身：任何混进正文流的外来节点都不占位、不留白 */
+#wbw-doc .wbw-flow > *:not(.wbw-sec):not(.wbw-loading):not(.wbw-empty) {
+  display: none !important;
+}
+#wbw-doc .wbw-sec:empty {
+  display: none !important;
 }
 
 /* 标题栏右侧：共享 / 登录 / 账户头像（Word 未登录时就是这个位置） */
@@ -208,7 +227,8 @@ html.wbw-on #wbw-lightbox video {
   letter-spacing: 0;
 }
 
-/* 正文 */
+/* 正文：段落间距只由 .wbw-p 一条规则决定（段内 0、段间 8px）。
+   旧版 .wbw-p 与 .wbw-body p 两条规则互相覆盖，谁也说不清最终是多少。 */
 #wbw-doc .wbw-body {
   font-size: 14px;
   line-height: 1.78;
@@ -217,16 +237,22 @@ html.wbw-on #wbw-lightbox video {
   word-break: break-word;
   text-align: justify;
 }
-#wbw-doc .wbw-body p {
-  margin: 0 0 6px;
+#wbw-doc .wbw-body .wbw-p {
+  margin: 0 !important;
+  text-indent: 2em;
+  line-height: 1.78;
 }
-#wbw-doc .wbw-body p:last-child {
-  margin-bottom: 0;
+#wbw-doc .wbw-body .wbw-p + .wbw-p {
+  margin-top: 8px !important;
 }
-#wbw-doc .wbw-body p:empty,
+#wbw-doc .wbw-body .wbw-p:empty,
 #wbw-doc .wbw-body br:first-child,
 #wbw-doc .wbw-body br:last-child {
-  display: none;
+  display: none !important;
+}
+#wbw-doc .wbw-sec > .wbw-p {
+  margin: 0 !important;
+  text-indent: 2em;
 }
 #wbw-doc .wbw-body a,
 #wbw-doc .wbw-body a * {
@@ -267,36 +293,6 @@ html.wbw-on #wbw-lightbox video {
   cursor: pointer;
 }
 
-/* 注脚：只放一个点赞入口（不再显示转赞评数字） */
-#wbw-doc .wbw-meta {
-  font-size: 11px;
-  color: #a3a3a3;
-  margin: 6px 0 0;
-  line-height: 1.5;
-}
-#wbw-doc .wbw-like {
-  display: inline-block;
-  font-size: 11.5px;
-  color: #7a7a7a;
-  text-decoration: none;
-  cursor: pointer;
-  padding: 0 3px;
-  border-radius: 2px;
-  user-select: none;
-}
-#wbw-doc .wbw-like:hover {
-  color: #0563c1;
-  text-decoration: underline;
-}
-#wbw-doc .wbw-like.on {
-  color: #c0392b;
-  text-decoration: none;
-}
-#wbw-doc .wbw-like.busy {
-  color: #b0b0b0;
-  cursor: default;
-}
-
 /* 兜底文档（登录页 / 无内容） */
 #wbw-doc .wbw-loading {
   padding: 46px 0 0;
@@ -322,12 +318,16 @@ html.wbw-on #wbw-lightbox video {
   margin: 0 0 34px;
   line-height: 1.5;
 }
-#wbw-doc .wbw-p {
-  margin: 0 0 11px;
+/* 兜底文档里的段落（微博正文用 .wbw-body .wbw-p，规则在下面） */
+#wbw-doc .wbw-empty .wbw-p {
+  margin: 0 !important;
   text-indent: 2em;
   font-size: 14px;
   line-height: 1.85;
   text-align: justify;
+}
+#wbw-doc .wbw-empty .wbw-p + .wbw-p {
+  margin-top: 8px !important;
 }
 #wbw-doc .wbw-notefoot {
   margin-top: 40px;

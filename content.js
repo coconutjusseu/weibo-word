@@ -361,6 +361,7 @@
     bar.id = "wbw-statusbar";
     bar.innerHTML =
       "<span>第 1 页，共 1 页</span>" +
+      '<span id="wbw-find" style="display:none;color:#0563c1"></span>' +
       '<span id="wbw-words">字数 0</span>' +
       "<span>中文（中国）</span>" +
       '<span class="wbw-spacer"></span>' +
@@ -383,32 +384,10 @@
     syncAccount();
   }
 
-  /* ---------------- 标题栏里的"登录""共享""新建"和搜索框 ----------------
-     这些都是 Word 本身有的位置和样式，点了照旧走源页面的功能，
-     所以未登录时也能在工具栏里登录，不用切回微博原貌。 */
-  function findSourceInput() {
-    const roots = srcRoots();
-    for (let i = 0; i < roots.length; i++) {
-      const inp = roots[i].querySelector(
-        'input[type="search"],input[placeholder*="搜"],input[placeholder*="搜索"]'
-      );
-      if (inp) return inp;
-    }
-    return null;
-  }
-
-  function setInputValue(inp, v) {
-    try {
-      const desc = Object.getOwnPropertyDescriptor(window.HTMLInputElement.prototype, "value");
-      if (desc && desc.set) desc.set.call(inp, v);
-      else inp.value = v;
-    } catch (e) {
-      inp.value = v;
-    }
-    inp.dispatchEvent(new Event("input", { bubbles: true }));
-    inp.dispatchEvent(new Event("change", { bubbles: true }));
-  }
-
+  /* ---------------- 标题栏里的"登录""共享""新建" ----------------
+     这些是 Word 本身有的位置和样式，点了照旧走源页面的功能，
+     所以未登录时也能在工具栏里登录，不用切回微博原貌。
+     搜索框不走源页面：它做的是文档内查找（见 wireShell）。 */
   let accountAt = 0;
   function syncAccount() {
     const box = document.querySelector("#wbw-shell .wbw-login");
@@ -459,26 +438,53 @@
       }
     });
 
+    /* 搜索框 = Word 原本的「查找」：真的在文档里找，不往源页面塞值。
+       以前是把关键词塞进微博自己的搜索框再按回车，可微博的搜索框
+       不是普通 input（或干脆找不到），点了永远没反应。
+       现在边输边过滤纸面上的条目，状态栏给出「命中 / 总数」。 */
     const si = document.getElementById("wbw-search");
     if (si) {
-      si.addEventListener("keydown", (ev) => {
-        if (ev.key !== "Enter") return;
-        ev.preventDefault();
-        ev.stopPropagation();
-        const v = (si.value || "").trim();
-        if (!v) return;
-        const inp = findSourceInput();
-        if (!inp) return;
-        setInputValue(inp, v);
-        inp.dispatchEvent(
-          new KeyboardEvent("keydown", { key: "Enter", code: "Enter", keyCode: 13, which: 13, bubbles: true })
-        );
-        inp.blur();
-        si.blur();
+      let timer = 0;
+      const applyFind = () => {
+        const flow = state.flow;
+        if (!flow) return;
+        const qv = (si.value || "").trim().toLowerCase();
+        let secs = [];
+        try {
+          secs = Array.prototype.slice.call(flow.querySelectorAll(".wbw-sec"));
+        } catch (e) {}
+        let hit = 0;
+        secs.forEach((n) => {
+          if (!qv) {
+            n.classList.remove("wbw-off");
+            return;
+          }
+          const t = (n.textContent || "").toLowerCase();
+          const on = t.indexOf(qv) >= 0;
+          if (on) hit++;
+          n.classList.toggle("wbw-off", !on);
+        });
+        const box = document.getElementById("wbw-find");
+        if (box) {
+          box.textContent = qv ? "找到 " + hit + " / " + secs.length + " 处" : "";
+          box.style.display = qv ? "" : "none";
+        }
+      };
+      si.addEventListener("input", () => {
+        clearTimeout(timer);
+        timer = setTimeout(applyFind, 200);
       });
-      /* Word 的 Alt+Q 聚焦搜索框 */
-      si.addEventListener("blur", () => {
-        si.value = "";
+      si.addEventListener("keydown", (ev) => {
+        if (ev.key === "Enter") {
+          ev.preventDefault();
+          ev.stopPropagation();
+          clearTimeout(timer);
+          applyFind();
+        } else if (ev.key === "Escape") {
+          si.value = "";
+          applyFind();
+          si.blur();
+        }
       });
     }
   }
@@ -764,6 +770,31 @@
     return frag;
   }
 
+  /* 纸面清壳：我们自己生成的节点里，任何既没有文字、也没有附件/图标的块级元素
+     都删掉。CSS 已经把 margin 归零，但只要还留着空 <p> / 空 <div>，
+     它的行高就会变成一段真实的白 —— 微博之间"间距不均"就是这么来的。
+     这是渲染后的最后一道保险，比在源 DOM 里清理可靠得多。 */
+  function sweepEmpty(sec) {
+    if (!sec) return;
+    const SEL = "p,div,span,section,li,ul,ol,h1,h2,h3,h4,h5,h6,blockquote";
+    let list = [];
+    try {
+      list = Array.prototype.slice.call(sec.querySelectorAll(SEL));
+    } catch (e) {
+      return;
+    }
+    list.forEach((n) => {
+      const cls = String((n && n.className) || "");
+      if (cls.indexOf("wbw-body") >= 0 || cls.indexOf("wbw-figs") >= 0) return;
+      const txt = String(n.textContent || "").replace(/[\s\u200b-\u200f\u00a0]/g, "");
+      if (txt) return;
+      if (n.querySelector && n.querySelector("a,img,video,hr,br")) return;
+      try {
+        n.remove();
+      } catch (e) {}
+    });
+  }
+
   function buildFigs(card) {
     const nodes = [];
     card.querySelectorAll("img,video").forEach((n) => {
@@ -803,189 +834,6 @@
     });
 
     return wrap.childNodes.length > 1 ? wrap : null;
-  }
-
-  /* ---------------- 点赞 ----------------
-     转赞评的数字没意义（用户明确说不要），改成能直接点一个「赞」。
-     转发/评论要弹输入框、会露出微博界面，破坏 Word 伪装，所以只做点赞。
-     点赞只由用户点击触发；脚本自己绝不自动点赞，不碰账号状态。
-
-     真机上「赞」经常是纯图标按钮（没有文字、action-type 也不一定有），
-     所以这里分四层兜底：属性 → class/title/aria → SVG 图标精灵 → 文字。
-     认不出来就不给入口（buildLike 返回 null），绝不按位置猜——
-     猜错了点到转发会弹输入框，直接把 Word 伪装搞穿。 */
-  const LIKE_SEL = [
-    '[action-type="feed_list_like"]',
-    '[action-type*="feed_list_like" i]',
-    '[action-type*="attitude" i]',
-    '[action-type*="like" i]',
-    '[data-action*="like" i]',
-    '[class*="woo-like"]',
-    '[class*="toolbar_like"]',
-    '[class*="like" i]',
-    '[title*="赞"]',
-    '[aria-label*="赞"]'
-  ];
-
-  /* 微博的图标是 SVG 精灵：<use xlink:href="#woo_svg_like"> 之类 */
-  const LIKE_ICON = /like|zan|thumb|attitude|praise|dianzan/i;
-  /* 「已赞」状态的各种写法 */
-  const LIKED_RE = /liked|like-active|like_actived|is-liked|like-actived|actived/i;
-
-  function climbClickable(n, stop) {
-    let p = n,
-      d = 0;
-    while (p && p !== stop && p.nodeType === 1 && d < 5) {
-      if (p.tagName === "A" || p.tagName === "BUTTON" || p.getAttribute("role") === "button") return p;
-      p = p.parentElement;
-      d++;
-    }
-    return n;
-  }
-
-  function likeNodeOf(card) {
-    if (!card) return null;
-
-    /* ① 属性 / class / title / aria-label */
-    for (let i = 0; i < LIKE_SEL.length; i++) {
-      let hit = null;
-      try {
-        card.querySelectorAll(LIKE_SEL[i]).forEach((n) => {
-          if (hit) return;
-          /* 关注按钮的 class 里也常带词根，别把关注当点赞 */
-          if (typeof hardFollowControl === "function" && hardFollowControl(n)) return;
-          hit = n;
-        });
-      } catch (e) {}
-      if (hit) return climbClickable(hit, card) || hit;
-    }
-
-    const tb = q(card, S.toolbar);
-    if (!tb) return null;
-
-    /* ② SVG 图标精灵：工具栏里任何引用名含 like/zan/赞 的 <use> */
-    let icon = null;
-    try {
-      tb.querySelectorAll("use").forEach((u) => {
-        if (icon) return;
-        const ref = String(u.getAttribute("xlink:href") || u.getAttribute("href") || "");
-        if (LIKE_ICON.test(ref)) icon = u;
-      });
-    } catch (e) {}
-    if (icon) return climbClickable(icon, tb) || icon;
-
-    /* ③ 图标节点常见的其它写法：<i class="woo-like-icon"> / <svg class="...like..."> */
-    let ico2 = null;
-    try {
-      tb.querySelectorAll("svg,i,em,ins").forEach((n) => {
-        if (ico2) return;
-        const sig = String(n.className || "") + " " + String(n.getAttribute("data-name") || "");
-        if (LIKE_ICON.test(sig)) ico2 = n;
-      });
-    } catch (e) {}
-    if (ico2) return climbClickable(ico2, tb) || ico2;
-
-    /* ④ 文字兜底：叶子节点文字恰为「赞 / 已赞 / 点赞」 */
-    let leaf = null;
-    try {
-      tb.querySelectorAll("a,button,span,div,li").forEach((n) => {
-        if (leaf) return;
-        if (n.querySelector("a,button,span,div,li")) return;
-        const t = (n.textContent || "").trim();
-        if (!/^(赞|已赞|点赞)$/.test(t)) return;
-        leaf = n;
-      });
-    } catch (e) {}
-    if (leaf) return climbClickable(leaf, tb) || leaf;
-
-    return null;
-  }
-
-  function likeStateOf(node) {
-    let p = node,
-      d = 0;
-    while (p && p.nodeType === 1 && d < 4) {
-      const cls = String(p.className || "");
-      const at = String(p.getAttribute("action-type") || "") + " " + String(p.getAttribute("data-action") || "");
-      const aria = String(p.getAttribute("aria-pressed") || "") + " " + String(p.getAttribute("aria-label") || "");
-      const title = String(p.getAttribute("title") || "");
-      if (LIKED_RE.test(cls) || /liked/i.test(at)) return true;
-      if (aria.indexOf("true") >= 0 || /已赞/.test(aria) || /已赞/.test(title)) return true;
-      p = p.parentElement;
-      d++;
-    }
-    /* 有的皮肤把状态挂在子图标上：<use xlink:href="#..._liked"> */
-    let use = null;
-    try {
-      use = node && node.querySelector ? node.querySelector("use") : null;
-    } catch (e) {}
-    if (use) {
-      const ref = String(use.getAttribute("xlink:href") || use.getAttribute("href") || "");
-      if (/liked|actived/i.test(ref)) return true;
-    }
-    return false;
-  }
-
-  function paintLike(a, node) {
-    const liked = node ? likeStateOf(node) : false;
-    a.classList.toggle("on", liked);
-    a.textContent = liked ? "已赞" : "赞";
-  }
-
-  function buildLike(card) {
-    const node = likeNodeOf(card);
-    if (!node) return null; /* 认不出点赞按钮就不给入口，避免点了没反应 */
-    const a = el("a", "wbw-like");
-    paintLike(a, node);
-    a.addEventListener("click", (ev) => {
-      ev.preventDefault();
-      ev.stopPropagation();
-      const n = likeNodeOf(card);
-      if (!n) {
-        a.remove(); /* 按钮消失（删了/改版），入口也别留着 */
-        return;
-      }
-      if (likeStateOf(n)) {
-        paintLike(a, n);
-        return;
-      }
-      a.classList.add("busy");
-      /* 源页面整体被 visibility/opacity 隐去，直接 click 有时命不中：
-         临时把这条卡片的可交互性还回去（仍然是 opacity:0，看不见），
-         点完再收回——这样事件才像真人点击一样落到微博自己的处理器上。 */
-      withTouchable(card, () => fireClick(n));
-      /* 点完从源页面读回真实状态，不自己骗自己 */
-      [200, 600, 1200, 2000].forEach((ms) =>
-        setTimeout(() => {
-          const n2 = likeNodeOf(card);
-          if (n2) paintLike(a, n2);
-          a.classList.remove("busy");
-        }, ms)
-      );
-    });
-    return a;
-  }
-
-  /* 就地更新时同步点赞入口：原来有就刷新状态，没有就补一个 */
-  function syncLike(sec, card) {
-    const old = sec.querySelector(".wbw-like");
-    const node = likeNodeOf(card);
-    if (!node) {
-      if (old) old.remove();
-      return;
-    }
-    if (old) {
-      paintLike(old, node);
-      return;
-    }
-    const a = buildLike(card);
-    if (!a) return;
-    let meta = sec.querySelector(".wbw-meta");
-    if (!meta) {
-      meta = el("div", "wbw-meta");
-      sec.appendChild(meta);
-    }
-    meta.appendChild(a);
   }
 
   /* 归一化：去掉空白与零宽字符，用来做去重指纹和长度比较。
@@ -1229,31 +1077,74 @@
         card.__wbwExpOk = 1;
       }, 6000);
     });
-    const meta = sec.querySelector(".wbw-meta");
-    if (meta) sec.insertBefore(link, meta);
-    else sec.appendChild(link);
+    sec.appendChild(link);
   }
 
-  /* ---------------- 指纹 ----------------
-     用户 id：卡片上至少有三处来源
-     - 作者链接的 usercard="id=1234567890"
-     - 作者主页链接 href="/u/1234567890"（或 /1234567890）
-     - 昵称节点上的 nick-name 属性
-     都拿不到就留空，题注退回昵称，绝不编一个 UID。 */
+  /* ---------------- 作者名 / 用户 id ----------------
+     真机新版把作者节点换成了 CSS-Modules 的 hash class（_name_xxx 这种），
+     旧的 [class*="head-info_name"] 一个都匹配不到，题注于是退化成「@数字」。
+     所以昵称按可靠性分四路找：nick-name 属性 → 头像 alt → 主页链接文字 → 旧选择器。 */
+  const BAD_NAME = /^(关注|已关注|关注\+|微博|查看更多|更多|收起|展开|置顶|广告|热门|超话|首页|消息|搜索)$/;
+
+  function authorOf(card) {
+    if (!card) return "";
+    const clean = (t) => String(t == null ? "" : t).replace(/\s+/g, " ").trim();
+    const ok = (v) => v && v.length <= 24 && !BAD_NAME.test(v) && !/^\d+$/.test(v);
+
+    /* ① 节点自带的 nick-name（头像链接、昵称链接都爱带） */
+    let list = [];
+    try {
+      list = card.querySelectorAll("[nick-name]");
+    } catch (e) {}
+    for (let i = 0; i < list.length; i++) {
+      const v = clean(list[i].getAttribute("nick-name"));
+      if (ok(v)) return v.slice(0, 24);
+    }
+
+    /* ② 头像 img 的 alt 通常就是昵称 */
+    try {
+      list = card.querySelectorAll('img[alt][class*="photo"],img[alt][class*="avatar"],img[alt]');
+    } catch (e) {}
+    for (let i = 0; i < list.length; i++) {
+      const v = clean(list[i].getAttribute("alt"));
+      if (ok(v)) return v.slice(0, 24);
+    }
+
+    /* ③ 作者主页链接的文字 */
+    try {
+      list = card.querySelectorAll('a[href*="/u/"],a[href*="/profile/"],a[usercard]');
+    } catch (e) {}
+    for (let i = 0; i < list.length; i++) {
+      const v = clean(list[i].textContent);
+      if (ok(v)) return v.slice(0, 24);
+    }
+
+    /* ④ 旧选择器兜底 */
+    const a = q(card, S.author);
+    if (a) {
+      const v = clean(a.getAttribute("nick-name")) || clean(a.textContent);
+      if (v && !BAD_NAME.test(v)) return v.slice(0, 24);
+    }
+    return "";
+  }
+
+  /* 用户 id：只认明确的 uid 来源，绝不从卡片里随便抓一串数字——
+     旧实现会把分组 gid（如 110006875665278）当成 uid 显示出来。 */
   function uidOf(card) {
     const cands = [];
     try {
-      card
-        .querySelectorAll('a[usercard],[nick-name],a[href*="/u/"],[class*="head-info"] a')
-        .forEach((n) => {
-          cands.push(String(n.getAttribute("usercard") || ""));
-          cands.push(String(n.getAttribute("href") || ""));
-          cands.push(String(n.getAttribute("nick-name") || ""));
-          cands.push(String(n.getAttribute("uid") || ""));
+      card.querySelectorAll("a[usercard],[uid],[nick-name],a[href*='/u/'],a[href*='/profile/']").forEach((n) => {
+        ["usercard", "uid"].forEach((a) => {
+          const v = String(n.getAttribute(a) || "");
+          if (v) cands.push(v);
         });
+        const href = String(n.getAttribute("href") || "");
+        const m = href.match(/\/(?:u|profile)\/(\d{5,12})(?:[?#/]|$)/);
+        if (m) cands.push(m[1]);
+      });
     } catch (e) {}
     for (let i = 0; i < cands.length; i++) {
-      const m = cands[i].match(/(?:id=)?(\d{5,})/);
+      const m = cands[i].match(/(?:^|id=)(\d{5,12})(?!\d)/);
       if (m) return m[1];
     }
     return "";
@@ -1267,10 +1158,10 @@
     if (!norm) return null;
 
     const aEl = q(card, S.author);
-    let author = "";
-    if (aEl) {
+    let author = authorOf(card);
+    if (!author && aEl) {
       author = String(aEl.getAttribute("nick-name") || "").trim() || (aEl.textContent || "").trim();
-      author = author.replace(/\s+/g, " ").slice(0, 24);
+      author = author.replace(/\s+/g, " ").trim().slice(0, 24);
     }
 
     const tEl = q(card, S.time);
@@ -1309,6 +1200,8 @@
     if (figs) sec.insertBefore(figs, body.nextSibling);
     sec.__wbwFigs = state.figs - before;
 
+    sweepEmpty(sec);
+
     const nowLen = normText(sec.textContent).length;
     state.words += nowLen - oldLen;
     sec.__wbwLen = nowLen;
@@ -1328,20 +1221,24 @@
     }
 
     /* 点赞入口随卡片内容一起刷新（按钮可能晚一轮才出现、已赞状态也可能变） */
-    syncLike(sec, card);
     return true;
   }
 
   function buildSection(card, fp) {
-    if (!fp.author && !fp.uid && !fp.bodyEl) return null;
+    /* 连作者、UID、时间都抓不到的卡片是骨架屏碎片（常见于骨架占位、
+       转发的图片容器）：排出来就是一条只有「附件：」和一片空白的条目，
+       既重复又让纸面出现莫名其妙的空档，直接跳过。 */
+    if (!fp.author && !fp.uid && !fp.time) return null;
 
     const sec = el("div", "wbw-sec");
 
     if (fp.author || fp.time || fp.uid) {
       const head = el("div", "wbw-head");
-      /* 题注 @昵称；昵称抓不到时退回 uid，绝不写“@转载”糊过去 */
-      head.appendChild(el("span", "wbw-at", "@" + (fp.author || fp.uid || "转载")));
-      if (fp.uid) head.appendChild(el("span", "wbw-uid", "UID " + fp.uid));
+      /* 题注：优先真昵称。真抓不到昵称时只留一个「用户 + 数字」，
+         不再出现「@5924114248  UID 5924114248」这种同一串数字写两遍。 */
+      const name = fp.author || (fp.uid ? "用户" + fp.uid : "未署名");
+      head.appendChild(el("span", "wbw-at", "@" + name));
+      if (fp.uid && fp.author) head.appendChild(el("span", "wbw-uid", "UID " + fp.uid));
       if (fp.time) head.appendChild(el("span", "wbw-time", fp.time));
       sec.appendChild(head);
     }
@@ -1361,13 +1258,7 @@
 
     if (figs) sec.appendChild(figs);
 
-    const like = buildLike(card);
-    if (like) {
-      const meta = el("div", "wbw-meta");
-      meta.appendChild(like);
-      sec.appendChild(meta);
-    }
-
+    sweepEmpty(sec);
     return sec;
   }
 
@@ -2634,9 +2525,45 @@
     }, 1400);
   }
 
+  /* 只接管信息流页面。超话（/p/）、单条微博（/status/、/n/）、视频页（/tv/）、
+     搜索页（s.weibo.com）、登录/设置页的结构跟信息流完全不同，
+     硬接管只会把纸排成一份空文档 —— 点进超话"什么都没有"就是这么来的。
+     这些页面原样交给微博自己显示。 */
+  function canHostPage() {
+    let host = "";
+    let path = "";
+    try {
+      host = String(location.hostname || "");
+      path = String(location.pathname || "");
+    } catch (e) {}
+    if (host.indexOf("s.weibo.com") >= 0) return false;
+    if (/^\/(p|n|status|tv|signup|login|setting|messages)(\/|$)/.test(path)) return false;
+    return true;
+  }
+
+  /* 站内是 SPA：点开一条微博、点进超话常常不整页刷新，只是换个路径。
+     路径换到不该托管的页面时立刻收起文档视图，把页面还给微博自己。 */
+  let lastPath = "";
+  function watchPath() {
+    let p = "";
+    try {
+      p = String(location.pathname || "") + String(location.search || "");
+    } catch (e) {
+      return;
+    }
+    if (p === lastPath) return;
+    lastPath = p;
+    if (!canHostPage() && state.on) setOn(false, false);
+  }
+
   function boot() {
+    if (!canHostPage()) return;
     buildShell();
     installClickGuard();
+    try {
+      lastPath = String(location.pathname || "") + String(location.search || "");
+    } catch (e) {}
+    setInterval(watchPath, 900);
     const hasChrome = typeof chrome !== "undefined" && chrome.storage && chrome.storage.local;
     const start = (enabled) => {
       setOn(enabled !== false, false);
@@ -2687,68 +2614,8 @@
     true
   );
 
-  /* 诊断：把源页面上所有"看起来像分组标签"的元素连同各道闸的判定
-     dump 出来，用来定位"关注/推荐切不动"这类真机专属问题，不再靠猜。 */
-  function diagnoseFeedTabs() {
-    const lines = [];
-    const words = ["关注", "推荐", "特别关注", "悄悄关注", "最新", "好友圈"];
-    let roots = [];
-    try {
-      roots = srcRoots();
-    } catch (e) {}
-    lines.push("源页面根节点数: " + roots.length);
-    const seen = new Set();
-    for (let i = 0; i < roots.length; i++) {
-      let list = [];
-      try {
-        list = roots[i].querySelectorAll('[role="tab"],a,li,span,div,button');
-      } catch (e) {}
-      for (let j = 0; j < list.length && seen.size < 40; j++) {
-        const n = list[j];
-        let t = "";
-        try {
-          t = (n.textContent || "").trim().replace(/\s+/g, " ");
-        } catch (e) {}
-        if (!t || t.length > 8) continue;
-        if (!words.some((w) => t.indexOf(w) >= 0)) continue;
-        if (seen.has(n)) continue;
-        seen.add(n);
-        let r = { width: 0, height: 0 };
-        try {
-          r = n.getBoundingClientRect();
-        } catch (e) {}
-        const attrs = [];
-        ["role", "aria-selected", "action-type", "data-action", "data-click", "href"].forEach((a) => {
-          const v = n.getAttribute && n.getAttribute(a);
-          if (v) attrs.push(a + "=" + v);
-        });
-        const tags = [];
-        try {
-          if (n.closest(CARD_SEL)) tags.push("卡片内");
-          if (inSideBox(n)) tags.push("侧栏");
-          if (looksLikeFollowButton(n)) tags.push("关注控件");
-          if (safeFeedTarget(n, "follow")) tags.push("可作follow标签");
-          if (safeFeedTarget(n, "recommend")) tags.push("可作recommend标签");
-          if (isTabZone(n)) tags.push("tab区");
-        } catch (e) {
-          tags.push("判定异常:" + e.message);
-        }
-        lines.push(
-          "[" + n.tagName + '] "' + t + '"' +
-            " class=" + String(n.className || "").slice(0, 60) +
-            " size=" + Math.round(r.width) + "x" + Math.round(r.height) +
-            (attrs.length ? " " + attrs.join(" ") : "") +
-            " | " + (tags.join(",") || "无标签")
-        );
-      }
-    }
-    return lines.join("\n");
-  }
-
-  /* 诊断：单条微博的真实结构。间距 / 展开全文 / 点赞这三类问题
-     全都在"卡片内部结构"上，tab 诊断帮不上忙，所以单独 dump 一条。
-     拿它就能精准定位：正文节点是哪个、展开入口长什么样、工具栏里
-     点赞按钮到底带什么属性。 */
+  /* 诊断：单条微博的真实结构。间距和展开全文的问题都在"卡片内部结构"上，
+     dump 一条出来就能定位正文节点是哪个、展开入口长什么样。 */
   function diagnoseCard() {
     const lines = [];
     let cards = [];
@@ -2816,7 +2683,6 @@
       } catch (e) {}
       lines.push("图标 use: " + (uses.slice(0, 14).join(" | ") || "无"));
     }
-    lines.push("点赞节点: " + (likeNodeOf(card) ? "已识别" : "未识别"));
 
     let bodyP = [];
     try {
@@ -2836,8 +2702,6 @@
       } else if (msg === "wbw-boss") {
         boss();
         respond({ ok: true });
-      } else if (msg === "wbw-diagnose") {
-        respond({ report: diagnoseFeedTabs() });
       } else if (msg === "wbw-diagnose-card") {
         respond({ report: diagnoseCard() });
       }
