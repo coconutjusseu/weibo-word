@@ -1,11 +1,18 @@
 /* popup */
 const $ = (s) => document.querySelector(s);
 
+/* 直接读本扩展 manifest 的版本，和页面注入无关：
+   打开 popup 就能看到浏览器当前实际加载的是哪一版。 */
+try {
+  $("#ver").textContent = "v" + chrome.runtime.getManifest().version;
+} catch (e) {}
+
 let tabId = null;
 
 function setEnabledUI(ok) {
   $("#toggle").disabled = !ok;
   $("#boss").disabled = !ok;
+  $("#diag").disabled = !ok;
 }
 
 async function getTab() {
@@ -80,6 +87,17 @@ $("#toggle").addEventListener("click", async () => {
 $("#boss").addEventListener("click", async () => {
   await send("wbw-boss");
   window.close();
+});
+
+$("#diag").addEventListener("click", async () => {
+  const res = await send("wbw-diagnose");
+  const box = $("#diagout");
+  const text = res && res.report ? res.report : "未拿到诊断结果（请确认在微博页且已刷新）";
+  box.value = text;
+  box.style.display = "block";
+  box.focus();
+  box.select();
+  try { document.execCommand("copy"); } catch (e) {}
 });
 
 refresh();

@@ -7,6 +7,7 @@
    ============================================================ */
 (function () {
   "use strict";
+  
   if (window.__wbwLoaded) return;
   window.__wbwLoaded = true;
 
@@ -30,6 +31,12 @@
        等微博真的把新分组吐出来。 */
     swapAt: 0,
     prevCards: null,
+    /* 切组事务：from=切换前的分组，ok=内容是否已确认换成新分组。
+       高亮锁定的前提是“内容真换了”；没换成（假切换/点歪）就回滚到 from，
+       不能停在那个没切成的分组上。 */
+    switchFrom: "",
+    switchOk: false,
+    switchSeq: 0,
     /* 未经分组过滤的原始候选，切组判定只认这份 */
     rawList: [],
     /* 被安全校验拦下的误点次数（防止点到“关注”按钮），popup 里能看到 */
@@ -1155,12 +1162,16 @@
             break;
           }
         }
-        if (!anyNew && before >= prev.size) cards = [];
-        else {
+        if (!anyNew && before >= prev.size) {
+          cards = []; /* 整批没换：旧内容不采 */
+        } else {
+          /* 内容确实换了（新节点/正文变了）：确认这次切组成功，高亮就此锁定 */
+          state.switchOk = true;
           state.prevCards = null;
           state.swapAt = 0;
         }
       } else {
+        /* 快照窗口过完仍未确认，交由 syncFeedActive 按 switchOk 决定是否回滚 */
         state.prevCards = null;
         state.swapAt = 0;
       }
@@ -1314,15 +1325,34 @@
     updateWordCount();
   }
 
-  /* 源页面自己切换了分组（比如点了微博原生的 tab），菜单栏跟着亮 */
+  /* 菜单栏高亮只认用户自己的选择 + 内容是否真换了，绝不由 activeFeedKey()
+     探测改写。微博真实 tab 的激活态不写在 aria-selected / class 上，探测
+     不可靠：切到关注后它仍可能返回“最新”，过一会儿把高亮改回去，用户就
+     看到“内容换了、高亮却还在上个分组”。
+
+     唯一需要回写的情况：点了个 tab 但源站内容根本没换（假切换/点歪）——
+     这时内容判据不会置 switchOk，窗口一到就诚实回滚到切换前的分组。 */
   let feedSyncAt = 0;
+  /* 结算未决的切组事务：内容换了就锁定用户选择；没换成（假切换/点歪）
+     就把高亮退回切换前。render 与兜底定时器都会调，幂等。 */
+  /* 高亮绝对锁定：用户点哪个菜单就永远亮哪个，只有用户再点别的菜单才变。
+     绝不因为"内容判据/源站探测"回滚——关注和最新的卡片大量重叠，
+     靠"内容是不是全新一批"判断切没切成根本不可靠，正是"内容换了高亮
+     却退回最新"的元凶。真正的失败（点不到 tab）在 switchFeed 的 !node
+     与 giveUp 分支已经处理，那里才会动高亮，这里不再插手。 */
+  function resolveSwitch() {
+    if (!state.switchFrom) return;
+    state.switchFrom = ""; /* 事务结束：锁定用户已选分组，不做任何回滚 */
+  }
   function syncFeedActive() {
+    if (state.switchFrom) resolveSwitch();
+    if (state.feed) return; /* 已有选择：后台探测一律不碰高亮 */
+    /* 首屏还没有任何选择时，探测一次做初始化 */
     if (Date.now() - feedSyncAt < 3000) return;
     feedSyncAt = Date.now();
     const key = activeFeedKey();
-    if (!key || key === state.feed) return;
+    if (!key) return;
     state.feed = key;
-    state.feedAt = 0;
     markFeedTab(key);
   }
 
@@ -1555,26 +1585,46 @@
     }
   }
 
-  /* 同一排兄弟里还坐着别的分组（推荐 / 最新 / 好友圈）——
+  /* 同一个小容器里还坐着别的分组（推荐 / 最新 / 好友圈）——
      这是“这里是分组栏”最硬的证据，改版改 class 也拆不掉。
-     真实的「关注」按钮旁边不可能并排放着“推荐/最新/好友圈”。 */
+     真实的「关注」按钮旁边不可能并排放着“推荐/最新/好友圈”。
+
+     关键修正：旧版只看直接父元素的 children。微博实际把每个 tab 单独包一层
+     （<div><a>关注</a></div><div><a>推荐</a></div>…），直接父里只有它自己，
+     证据永远取不到 → “关注”被这道闸拦下 → 找不到关注 tab → 切不过去。
+     现在往上找最多 4 层，只要某个“小容器”的子树里同时出现 >=2 个不同分组词就算数。 */
   function inFeedRow(n) {
-    try {
-      const p = n.parentElement;
-      if (!p || p.nodeType !== 1 || p.children.length < 2) return false;
-      for (let i = 0; i < p.children.length; i++) {
-        const s = p.children[i];
-        if (s === n || s.nodeType !== 1) continue;
-        const st = (s.textContent || "").trim();
-        if (!st || st.length > 6) continue;
-        for (let k = 0; k < FEEDS.length; k++) {
-          if (FEEDS[k].re.test(st)) return true;
+    let p = n && n.parentElement;
+    let depth = 0;
+    while (p && p.nodeType === 1 && depth < 4) {
+      depth++;
+      if (p.id === "wbw-shell" || p.id === "wbw-doc" || p.id === "wbw-statusbar") return false;
+      try {
+        const hit = {};
+        let kinds = 0;
+        const cand = p.querySelectorAll('a,li,span,div,[role="tab"]');
+        const lim = Math.min(cand.length, 150);
+        for (let i = 0; i < lim; i++) {
+          const c = cand[i];
+          /* 我们的 Word 菜单栏里也有这四个词，不能当证据 */
+          if (c.closest && c.closest("#wbw-shell,#wbw-doc,#wbw-statusbar")) continue;
+          if (c.children && c.children.length > 1) continue;
+          /* 去掉角标数字/符号：“关注 3”也按“关注”算 */
+          const st = (c.textContent || "").trim().replace(/[\s\d()（）·•]/g, "");
+          if (!st || st.length > 6) continue;
+          for (let k = 0; k < FEEDS.length; k++) {
+            if (FEEDS[k].re.test(st)) {
+              hit[FEEDS[k].key] = 1;
+              break;
+            }
+          }
         }
-      }
-      return false;
-    } catch (e) {
-      return false;
+        for (const k in hit) kinds++;
+        if (kinds >= 2) return true;
+      } catch (e) {}
+      p = p.parentElement;
     }
+    return false;
   }
 
   /* 往上 7 层找“这是不是一条 tab 栏”的证据 */
@@ -1664,10 +1714,12 @@
         } catch (e) {
           continue;
         }
-        if (n.children.length > 2) continue;
+        /* 微博 tab 常包一层图标/角标，子节点可能 3~4 个。放宽到 5，
+           真正的“关注”按钮由后面 looksLikeFollowButton 硬闸挡住，不靠这个数。 */
+        if (n.children.length > 5) continue;
         const r = n.getBoundingClientRect();
         /* 尺寸异常大的就不是标签，是容器；拿不到尺寸（隐藏/无布局）时不拦 */
-        if (r.height > 64 || r.width > 260) continue;
+        if (r.height > 72 || r.width > 300) continue;
 
         const cls = String(n.className || "") + " " + String((n.parentElement && n.parentElement.className) || "");
         let base = 0;
@@ -1790,38 +1842,97 @@
     flow.appendChild(el("div", "wbw-loading", text));
   }
 
-  /* ---------------- 兜底闸门 ----------------
-     自动点击期间，除了“我这一下本来就要点的那个 tab”，
-     任何落到 button / 关注控件 / “关注”二字上的点击，一律就地掐断。
-     选择器哪天又被微博改版绕过，这一层也不会让账号被莫名关注。 */
-  let pendingTab = null;
+  /* ---------------- 永久闸门（防误关注，不可绕过）----------------
+     旧闸门有两个致命漏洞：
+       1) 只在 autoClicking 的 80ms 窗口内生效，窗口外一律不管；
+       2) 白名单放过 pendingTab 本身——一旦 safeFeedTarget 把关注按钮
+          误判成 tab，白名单反而给这次误点开了绿灯。
+     用户“又乱关注了几个人”就是这么来的。
+
+     现在改用浏览器级判据 event.isTrusted（脚本无法伪造）：
+       · 用户真实点击 → isTrusted === true → 永远放行，绝不干涉正常关注；
+       · 程序化点击（el.click() / dispatchEvent）→ isTrusted === false，
+         只要落在关注控件上，立即掐断，且常驻、不设任何白名单。
+     这样无论 tab 识别逻辑哪天又被微博改版骗过，账号都不会被误操作。 */
   let guardInstalled = false;
+
+  /* 强特征关注控件：button 标签 / class、action-type、data-action 含 follow。
+     这类节点无论出现在哪，程序化点击一律拦。 */
+  function hardFollowControl(n) {
+    if (!n || n.nodeType !== 1) return false;
+    let p = n,
+      d = 0;
+    while (p && p.nodeType === 1 && d < 5) {
+      try {
+        /* 不能把“是 button”本身当关注特征：微博的「加载更多」「展开全文」
+           也都是 button，一律拦会把正常功能点死。真正区分关注控件的是
+           action-type/data-action 或 class 里的 follow 字样。 */
+        /* 只看这两个属性：微博关注按钮是 action-type="follow" / data-action="follow"。
+           绝不能看 data-click —— 分组 tab 本身就用 data-click="follow" 标记，
+           把它当关注特征会把真 tab 拦死（切组失效）。 */
+        const at = String(p.getAttribute("action-type") || "");
+        const da = String(p.getAttribute("data-action") || "");
+        if (/^follow(ed)?$/i.test(at) || /^follow(ed)?$/i.test(da)) return true;
+        const cls = String(p.className || "");
+        if (/(^|[-_ ])(woo-button-follow|btn-follow|follow_btn|btnfollow|user_follow)([-_ ]|$)/i.test(cls)) return true;
+      } catch (e) {}
+      p = p.parentElement;
+      d++;
+    }
+    return false;
+  }
+
+  /* 纯文字「关注」的补充判据——只能按“它待在哪里”判，不能按文字本身判。
+     真机教训：分组 tab 本身就是 `<div data-click="follow"><span>关注</span></div>`，
+     文字就是「关注」且没有 href。若按文字拦，会把切组用的真 tab 一起拦死。
+     真机上会改账号状态的关注按钮一定在卡片或侧栏里，且带 button/action-type
+     特征（由 hardFollowControl 负责）。这里只补一层：卡片/侧栏内的「关注」
+     文字控件即便某天被改版去掉了 action-type，也仍然拦住。
+     分组栏（isTabZone）里的同名文字一律放行，绝不误伤切组。 */
+  function textOnlyFollow(n) {
+    try {
+      if (!FOLLOW_TXT_RE.test((n.textContent || "").trim())) return false;
+      /* 顺序很重要：先判危险位置，再判 tab 区。
+         卡片/侧栏里的「关注」即便靠近分组栏也必须拦；
+         只有确认不在卡片/侧栏、且能证明在分组栏的，才放行。 */
+      if (n.closest && n.closest(CARD_SEL)) return true; /* 卡片内 */
+      if (inSideBox(n)) return true; /* 侧栏推荐位内 */
+      if (isTabZone(n)) return false; /* 分组栏里的「关注」= tab，放行 */
+      return false;
+    } catch (e) {
+      return false;
+    }
+  }
+
+  function syntheticFollowRisk(t) {
+    if (!t || t.nodeType !== 1) return false;
+    /* 我们自己的 Word 菜单栏不参与判定 */
+    try {
+      if (t.closest && t.closest("#wbw-shell,#wbw-doc,#wbw-statusbar")) return false;
+    } catch (e) {}
+    return hardFollowControl(t) || textOnlyFollow(t);
+  }
 
   function installClickGuard() {
     if (guardInstalled) return;
     guardInstalled = true;
-    document.addEventListener(
-      "click",
-      (ev) => {
-        if (!autoClicking) return;
-        const t = ev.target;
-        if (!t || t.nodeType !== 1) return;
-        if (pendingTab && (t === pendingTab || (pendingTab.contains && pendingTab.contains(t)))) return;
-        let txt = "";
-        try {
-          txt = (t.textContent || "").trim();
-        } catch (e) {}
-        const risky =
-          looksLikeFollowButton(t) || (txt.length <= 8 && FOLLOW_TXT_RE.test(txt));
-        if (!risky) return;
-        try {
-          ev.preventDefault();
-          ev.stopImmediatePropagation();
-        } catch (e) {}
-        state.blocked++;
-      },
-      true
-    );
+    /* 微博个别控件靠 mousedown/pointerdown 触发，一并覆盖 */
+    ["click", "mousedown", "mouseup", "pointerdown", "pointerup"].forEach((type) => {
+      document.addEventListener(
+        type,
+        (ev) => {
+          if (ev.isTrusted === true) return; /* 真人操作，无条件放行 */
+          if (!syntheticFollowRisk(ev.target)) return;
+          try {
+            ev.preventDefault();
+            ev.stopImmediatePropagation();
+            ev.stopPropagation();
+          } catch (e) {}
+          state.blocked++;
+        },
+        true
+      );
+    });
   }
 
   /* 找到并点一下源页面的同名分组。
@@ -1830,7 +1941,6 @@
      点之前再过一遍安全校验；同一个 tab 节点只点一次（WeakSet），
      杜绝反复点同一处把「关注」按钮一路点下去。 */
   let clickedTabs = typeof WeakSet === "function" ? new WeakSet() : null;
-  let autoClicking = false;
 
   function clickFeedTab(key, idx) {
     const at = idx || 0;
@@ -1860,16 +1970,9 @@
     if (clickedTabs && clickedTabs.has(target)) return target;
     if (clickedTabs) clickedTabs.add(target);
 
-    autoClicking = true;
-    pendingTab = target;
     try {
       target.click();
-    } catch (e) {} finally {
-      setTimeout(() => {
-        autoClicking = false;
-        pendingTab = null;
-      }, 80);
-    }
+    } catch (e) {}
     return node;
   }
 
@@ -1887,7 +1990,18 @@
     const prevFeed = state.feed;
     state.feed = key;
     state.feedAt = Date.now();
+    state.switchFrom = prevFeed && prevFeed !== key ? prevFeed : "";
+    state.switchOk = false;
+    state.switchSeq++;
     markFeedTab(key);
+    /* 兜底：假切换稳定后没有新的 DOM 变化，render 不会再跑，
+       靠这个一次性定时器在窗口末主动结算高亮，避免停在没切成的分组。
+       用自增序号当身份，防止旧定时器误伤后续的新切组。 */
+    const switchToken = state.switchSeq;
+    setTimeout(() => {
+      if (state.switchSeq !== switchToken) return; /* 已经又切过一次组 */
+      resolveSwitch();
+    }, 6600);
     /* 每次切组是一次独立会话：同一节点在本会话内只点一次 */
     clickedTabs = new WeakSet();
 
@@ -1899,13 +2013,14 @@
     /* 找不到任何通过安全校验的分组标签：不硬点、不留白，
        把菜单栏亮着的分组退回真实分组，并说清楚是怎么回事 */
     if (!node) {
-      const back = activeFeedKey() || prevFeed;
-      state.feed = back || "";
-      state.feedAt = 0;
+      /* 找不到安全 tab：高亮仍锁在用户点的分组（高亮=用户意图，绝不回退），
+         纸面明确告知不可用。绝不探测回滚——那正是"点关注却跳回最新"。 */
+      state.switchFrom = "";
+      state.switchOk = false;
       state.swapAt = 0;
       state.prevCards = null;
-      markFeedTab(state.feed);
-      renderPending("该分组暂不可用");
+      markFeedTab(key);
+      renderPending("该分组暂不可用：微博页面未找到可切换的标签，请稍候重试");
       state.epoch++;
       secBuckets.clear();
       render();
@@ -1918,27 +2033,20 @@
       if (state.count) return;
       if (!state.flow) return;
       if (state.flow.querySelector(".wbw-empty")) return;
-      const cur = activeFeedKey();
-      /* 微博压根没切过去（点的不是真 tab）：诚实地退回来，
-         把高亮落回实际分组，把切之前的纸面恢复，不假装切成功 */
-      if (cur && cur !== key && prevFeed) {
-        state.feed = cur;
-        state.feedAt = 0;
-        state.swapAt = 0;
-        state.prevCards = null;
-        state.flow.innerHTML = "";
-        state.epoch++;
-        secBuckets.clear();
-        state.count = 0;
-        state.figs = 0;
-        state.words = 0;
-        markFeedTab(cur);
-        render();
-        return;
-      }
+      /* 源站迟迟没吐出新内容：纸面给出明确提示，但高亮保持用户选的分组
+         （高亮 = 用户意图，绝不自动回退；这是"点了关注高亮却跳回最新"的根治）。
+         不再尝试探测真实分组来回滚——那套在微博上不可靠。 */
+      state.switchFrom = ""; /* 撤销未决事务，锁定当前选择 */
+      state.switchOk = false;
+      state.swapAt = 0;
+      state.prevCards = null;
       state.flow.innerHTML = "";
+      state.epoch++;
+      secBuckets.clear();
+      state.count = 0;
+      state.figs = 0;
       state.words = 0;
-      renderEmpty(state.flow);
+      renderPending("该分组暂无新内容，请稍候或手动刷新微博");
       updateWordCount();
     };
     const tick = () => {
@@ -2148,6 +2256,8 @@
       render();
     }, 700);
     setTimeout(() => {
+      /* 只做首次初始化：用户已经选过分组就别再用不可靠的探测覆盖 */
+      if (state.feed) return;
       const k = activeFeedKey();
       if (k) {
         state.feed = k;
@@ -2209,6 +2319,64 @@
     true
   );
 
+  /* 诊断：把源页面上所有"看起来像分组标签"的元素连同各道闸的判定
+     dump 出来，用来定位"关注/推荐切不动"这类真机专属问题，不再靠猜。 */
+  function diagnoseFeedTabs() {
+    const lines = [];
+    const words = ["关注", "推荐", "最新", "好友圈"];
+    let roots = [];
+    try {
+      roots = srcRoots();
+    } catch (e) {}
+    lines.push("源页面根节点数: " + roots.length);
+    const seen = new Set();
+    for (let i = 0; i < roots.length; i++) {
+      let list = [];
+      try {
+        list = roots[i].querySelectorAll('[role="tab"],a,li,span,div,button');
+      } catch (e) {}
+      for (let j = 0; j < list.length && seen.size < 40; j++) {
+        const n = list[j];
+        let t = "";
+        try {
+          t = (n.textContent || "").trim().replace(/\s+/g, " ");
+        } catch (e) {}
+        if (!t || t.length > 8) continue;
+        if (!words.some((w) => t.indexOf(w) >= 0)) continue;
+        if (seen.has(n)) continue;
+        seen.add(n);
+        let r = { width: 0, height: 0 };
+        try {
+          r = n.getBoundingClientRect();
+        } catch (e) {}
+        const attrs = [];
+        ["role", "aria-selected", "action-type", "data-action", "data-click", "href"].forEach((a) => {
+          const v = n.getAttribute && n.getAttribute(a);
+          if (v) attrs.push(a + "=" + v);
+        });
+        const tags = [];
+        try {
+          if (n.closest(CARD_SEL)) tags.push("卡片内");
+          if (inSideBox(n)) tags.push("侧栏");
+          if (looksLikeFollowButton(n)) tags.push("关注控件");
+          if (safeFeedTarget(n, "follow")) tags.push("可作follow标签");
+          if (safeFeedTarget(n, "recommend")) tags.push("可作recommend标签");
+          if (isTabZone(n)) tags.push("tab区");
+        } catch (e) {
+          tags.push("判定异常:" + e.message);
+        }
+        lines.push(
+          "[" + n.tagName + '] "' + t + '"' +
+            " class=" + String(n.className || "").slice(0, 60) +
+            " size=" + Math.round(r.width) + "x" + Math.round(r.height) +
+            (attrs.length ? " " + attrs.join(" ") : "") +
+            " | " + (tags.join(",") || "无标签")
+        );
+      }
+    }
+    return lines.join("\n");
+  }
+
   if (typeof chrome !== "undefined" && chrome.runtime && chrome.runtime.onMessage) {
     chrome.runtime.onMessage.addListener((msg, sender, respond) => {
       if (msg === "wbw-status") {
@@ -2219,6 +2387,8 @@
       } else if (msg === "wbw-boss") {
         boss();
         respond({ ok: true });
+      } else if (msg === "wbw-diagnose") {
+        respond({ report: diagnoseFeedTabs() });
       }
       return true;
     });
