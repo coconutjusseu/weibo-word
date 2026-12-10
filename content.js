@@ -24,11 +24,23 @@
     more: null,
     feed: "",
     feedAt: 0,
+    /* 切组瞬间：源页面把旧分组的卡片留在 DOM 里不换，
+       下一轮采集会立刻把它们重新排进纸面，看起来就是“又跳回上一个分组”。
+       这里记下切换前的卡片节点 + 文本快照，5 秒内凡是内容一字未变的旧节点一律不收，
+       等微博真的把新分组吐出来。 */
+    swapAt: 0,
+    prevCards: null,
+    /* 未经分组过滤的原始候选，切组判定只认这份 */
+    rawList: [],
+    /* 被安全校验拦下的误点次数（防止点到“关注”按钮），popup 里能看到 */
+    blocked: 0,
     scrollers: 0,
     srcCards: 0,
     pending: 0,
     /* 本轮被判定为「同一内容重复出现」而跳过的条数，popup 里能看到 */
     dups: 0,
+    /* 本轮被剔除的条数（侧栏推荐位 / 未关注的人 / 广告） */
+    skipped: 0,
     /* 每一轮"清空重画"就 +1。卡片上的排版标记只认当前 epoch：
        微博切分组时常常复用同一批 DOM 节点，如果标记是永久的，
        再切回来就会以为"这篇已经排过了"，纸面一片空白。 */
@@ -122,6 +134,41 @@
         '<rect x="7" y="2.2" width="6" height="3.6" rx="1"/><path d="M7.2 9.4h5.6M7.2 12.2h5.6M7.2 15h3.4"/>',
       19
     ),
+    cut: svg(
+      '<circle cx="5.4" cy="14.4" r="1.9"/><circle cx="14.6" cy="14.4" r="1.9"/><path d="M6.8 12.9L14.6 3.2M13.2 12.9L5.4 3.2"/>',
+      15
+    ),
+    copy: svg(
+      '<rect x="6.4" y="3.4" width="9.2" height="11.4" rx="1"/><path d="M4.4 6.4H3.6c-.4 0-.8.4-.8.8v9c0 .4.4.8.8.8h8.6c.4 0 .8-.4.8-.8v-1"/>',
+      15
+    ),
+    brush: svg(
+      '<path d="M3.4 3.6h5.2v3.6H3.4z"/><path d="M8.6 5.4h2.8c.4 0 .7.3.7.7v2.2h-3.5"/><path d="M9.4 8.3h3.2v4.1c0 1-.8 1.8-1.8 1.8h-1.3"/>',
+      15
+    ),
+    growFont: svg('<path d="M2.4 15.4l4.2-10.8 4.2 10.8M4 12h5.2"/><path d="M14.6 6.2v7M12.2 8.6l2.4-2.4 2.4 2.4"/>', 15),
+    shrinkFont: svg('<path d="M2.4 15.4l4.2-10.8 4.2 10.8M4 12h5.2"/><path d="M12.2 7.4l2.4 2.4 2.4-2.4"/>', 15),
+    clearFmt: svg(
+      '<path d="M3 4.6h7.2M6.6 4.6l-1.4 8.2M3.2 12.8h4.6"/><path d="M12.2 10.4l4.2 4.2M16.4 10.4l-4.2 4.2"/>',
+      15
+    ),
+    highlight: svg(
+      '<path d="M4.6 11.8l5.2-5.2 3.2 3.2-5.2 5.2H4.6z"/><path d="M3 16.6h6.4"/><path d="M9.8 4.2a1.6 1.6 0 0 1 2.3 0l1.9 1.9a1.6 1.6 0 0 1 0 2.3"/>',
+      15
+    ),
+    fontColor: svg('<path d="M2.6 12.4L6.4 3.4l3.8 9M3.9 9.4h5"/><path d="M10.6 15.6h6.2"/>', 15),
+    changeCase: svg('<path d="M2 12.6L4.8 6l2.8 6.6M2.9 10.6h3.8"/><path d="M9.4 12.6l2.6-5.8 2.6 5.8M10.2 10.8h3.6"/><path d="M9.4 4.4h3.2l-3.2 4h3.4"/>', 15),
+    multiList: svg(
+      '<path d="M9 5h8M9 10h8M9 15h8"/><circle cx="3.2" cy="5" r=".9" fill="#3b3b3b" stroke="none"/><circle cx="4.6" cy="10" r=".9" fill="#3b3b3b" stroke="none"/><circle cx="3.2" cy="15" r=".9" fill="#3b3b3b" stroke="none"/>',
+      15
+    ),
+    sort: svg('<path d="M3 5h8M3 9h6M3 13h4"/><path d="M14.4 4v12M12 13.4l2.4 2.6 2.4-2.6"/>', 15),
+    mark: svg('<path d="M13.2 3v13.2"/><path d="M10.8 3h4.8"/><path d="M6 6.4c1.6 0 2.6 1 2.6 2.4S7.6 11.2 6 11.2"/><path d="M6 11.2h3.4M6 11.2v2.6"/>', 15),
+    shading: svg('<path d="M6.4 3.8h7.2l3 8.6H3.4z"/><path d="M7.6 12.4v3.8M12.4 12.4v3.8"/><path d="M3 17.4h2.6M8.7 17.4h2.6M14.4 17.4H17"/>', 15),
+    border: svg('<rect x="3" y="3" width="14" height="14" rx=".6"/><path d="M3 10h14M10 3v14"/>', 15),
+    select: svg('<path d="M3 3h2.6M8.7 3h2.6M14.4 3H17v2.6M17 8.7v2.6M17 14.4V17h-2.6M11.4 17H8.7M5.6 17H3v-2.6M3 11.4V8.7M3 5.6V3"/><path d="M10.5 9.6l4.2 4.2"/><path d="M14.4 8.4l.4 5.2-5.2-.4"/>', 15),
+    dictation: svg('<rect x="7.2" y="2.8" width="5.6" height="8.4" rx="2.8"/><path d="M4.6 9.6a5.4 5.4 0 0 0 10.8 0M10 15v2.4M7.4 17.4h5.2"/>', 16),
+    editor: svg('<path d="M4 16.4h3.2L16 7.6l-3.2-3.2-8.8 8.8z"/><path d="M11.6 5.6l3.2 3.2"/>', 16),
     alignL: svg('<path d="M3 5h14M3 8.3h9M3 11.6h14M3 14.9h9"/>'),
     alignC: svg('<path d="M3 5h14M5.5 8.3h9M3 11.6h14M5.5 14.9h9"/>'),
     alignR: svg('<path d="M3 5h14M8 8.3h9M3 11.6h14M8 14.9h9"/>'),
@@ -196,29 +243,60 @@
     "</div>" +
     "</div>" +
     '<div class="wbw-tools">' +
-    '<div class="wbw-group"><div class="wbw-row">' + btn(I.paste) + btn(I.paste) + '</div><div class="wbw-glabel">剪贴板</div></div>' +
-    '<div class="wbw-group">' +
-    '<div class="wbw-row"><div class="wbw-fontbox" style="width:140px">等线<span class="caret">▼</span></div>' +
-    '<div class="wbw-fontbox" style="width:54px">11<span class="caret">▼</span></div></div>' +
-    '<div class="wbw-row">' + txt("B", "b") + txt("I", "i") + txt("U", "u") + txt("A", "accent") +
-    '<div class="wbw-btn txt" style="font-size:11.5px">ab</div><div class="wbw-btn txt" style="font-size:11.5px">x²</div></div>' +
+    /* 剪贴板：一个大的粘贴按钮 + 剪切 / 复制 / 格式刷 三小竖排 */
+    '<div class="wbw-group wbw-g-clip"><div class="wbw-row">' +
+    '<div class="wbw-bigbtn">' + I.paste + '<span class="biglabel">粘贴</span><span class="caret">▼</span></div>' +
+    '<div class="wbw-col">' + btn(I.cut, "sm") + btn(I.copy, "sm") + btn(I.brush, "sm") + "</div>" +
+    '</div><div class="wbw-glabel">剪贴板</div></div>' +
+    /* 字体 */
+    '<div class="wbw-group wbw-g-font">' +
+    '<div class="wbw-row"><div class="wbw-fontbox" style="width:138px">等线（中文正文）<span class="caret">▼</span></div>' +
+    '<div class="wbw-fontbox" style="width:46px">11<span class="caret">▼</span></div>' +
+    btn(I.growFont) + btn(I.shrinkFont) + btn(I.clearFmt) + "</div>" +
+    '<div class="wbw-row">' + txt("B", "b") + txt("I", "i") + txt("U", "u") +
+    '<div class="wbw-btn txt strike">ab</div>' +
+    '<div class="wbw-btn txt sub">x<sub>2</sub></div>' +
+    '<div class="wbw-btn txt sup">x<sup>2</sup></div>' +
+    '<span class="wbw-vline"></span>' + btn(I.highlight) + btn(I.fontColor) + btn(I.changeCase) + "</div>" +
     '<div class="wbw-glabel">字体</div></div>' +
-    '<div class="wbw-group">' +
-    '<div class="wbw-row">' + btn(I.bullets) + btn(I.number) + btn(I.indentLess) + btn(I.indentMore) + "</div>" +
-    '<div class="wbw-row">' + btn(I.alignL) + btn(I.alignC) + btn(I.alignR) + btn(I.alignJ) + btn(I.spacing) + "</div>" +
+    /* 段落 */
+    '<div class="wbw-group wbw-g-para">' +
+    '<div class="wbw-row">' + btn(I.bullets) + btn(I.number) + btn(I.multiList) +
+    '<span class="wbw-vline"></span>' + btn(I.indentLess) + btn(I.indentMore) +
+    '<span class="wbw-vline"></span>' + btn(I.sort) + btn(I.mark) + "</div>" +
+    '<div class="wbw-row">' + btn(I.alignL) + btn(I.alignC) + btn(I.alignR) + btn(I.alignJ) +
+    '<span class="wbw-vline"></span>' + btn(I.spacing) + btn(I.shading) + btn(I.border) + "</div>" +
     '<div class="wbw-glabel">段落</div></div>' +
-    '<div class="wbw-group"><div class="wbw-styles">' +
+    /* 样式：样式库按列铺开并随窗口伸缩，右端不会空出一条灰带 */
+    '<div class="wbw-group wbw-g-style">' +
+    '<div class="wbw-row"><div class="wbw-fontbox" style="width:100px">正文<span class="caret">▼</span></div>' +
+    '<div class="wbw-btn txt" style="font-size:11px">更改样式<span class="caret">▼</span></div></div>' +
+    '<div class="wbw-styles">' +
     '<div class="wbw-style">正文</div><div class="wbw-style s2">标题 1</div>' +
     '<div class="wbw-style s3">标题 2</div><div class="wbw-style s4">标题 3</div>' +
+    '<div class="wbw-style s5">标题</div><div class="wbw-style s6">副标题</div>' +
+    '<div class="wbw-style s7">强调</div><div class="wbw-style s8">要点</div>' +
+    '<div class="wbw-style s9">引用</div><div class="wbw-style">无间隔</div>' +
+    '<div class="wbw-style s11">图注</div><div class="wbw-style s12">题注</div>' +
+    '<div class="wbw-style s13">引文</div><div class="wbw-style s14">列表段落</div>' +
+    '<div class="wbw-style s15">标题 4</div>' +
     '</div><div class="wbw-glabel">样式</div></div>' +
-    '<div class="wbw-group" style="border-right:0"><div class="wbw-row">' + btn(I.find) + btn(I.replace) +
+    /* 编辑 */
+    '<div class="wbw-group wbw-g-edit"><div class="wbw-row">' + btn(I.find) + btn(I.replace) + btn(I.select) +
     '<div class="wbw-btn txt wbw-newdoc" data-act="post">' + I.newdoc + "新建</div></div>" +
     '<div class="wbw-glabel">编辑</div></div>' +
+    /* 语音 */
+    '<div class="wbw-group wbw-g-voice"><div class="wbw-row">' + btn(I.dictation, "tall") + "</div>" +
+    '<div class="wbw-glabel">语音</div></div>' +
+    /* 编辑器：Word 365 右端入口，贴在右边缘 */
+    '<div class="wbw-group wbw-g-editor"><div class="wbw-row">' +
+    '<div class="wbw-btn txt wbw-editorbtn">' + I.editor + "编辑器</div></div>" +
+    '<div class="wbw-glabel">编辑器</div></div>' +
     "</div>";
 
   const BOSS_HTML =
     '<div class="boss-paper">' +
-    '<div class="boss-head"><span>珠海 XX 有限公司</span><span>内部资料</span></div>' +
+    '<div class="boss-head"><span>XX 有限公司</span><span>内部资料</span></div>' +
     '<div class="boss-title">2027 年度工作计划</div>' +
     '<div class="boss-sub">综合管理部 · 2026 年 12 月</div>' +
     '<p class="noindent">一、总体思路</p>' +
@@ -237,7 +315,7 @@
   /* 没有识别到内容时（登录页、搜索页、改版后）显示的兜底文档 */
   const EMPTY_HTML =
     '<div class="wbw-notehead">' +
-    "<span>珠海 XX 有限公司</span><span>综合管理部</span>" +
+    "<span>XX 有限公司</span><span>综合管理部</span>" +
     "</div>" +
     '<div class="wbw-notetitle">关于做好 2027 年度预算编制工作的通知</div>' +
     '<p class="wbw-p">各部门、各项目部：</p>' +
@@ -245,7 +323,7 @@
     '<p class="wbw-p">一、编制口径。收入按合同履约进度确认，成本按项目归集，费用按部门归口。跨年度项目需分年度列示，并在备注中说明依据。</p>' +
     '<p class="wbw-p">二、报送时间。各部门于 12 月 15 日前完成初稿，12 月 20 日前完成内部复核，12 月 25 日前提交财务部汇总。</p>' +
     '<p class="wbw-p">三、有关要求。数据须与业务台账一致，重大增减事项单独说明原因；新增支出项目应附测算依据及审批意见。</p>' +
-    '<p class="wbw-p">联系人：财务部 综合预算岗　电话：0756-XXXXXXX</p>' +
+    '<p class="wbw-p">联系人：财务部 综合预算岗　电话：内线 8021</p>' +
     '<div class="wbw-notefoot">综合管理部<br>2026 年 12 月 9 日</div>';
 
   const WORD_ICON =
@@ -739,6 +817,68 @@
     else sec.appendChild(link);
   }
 
+  /* 用户 id：微博卡片上至少有三处来源
+     - 作者链接的 usercard="id=1234567890"
+     - 作者链接 href="/u/1234567890"（或 //weibo.com/u/1234567890）
+     - 卡片头部容器上的 data-uid / uid
+     昵称会改，数字 uid 不会，所以题注两个都留。 */
+  const UID_RE = [
+    /(?:^|[?&;,\s])id[=:]\s*(\d{4,})/i,
+    /\/(?:u|profile)\/(\d{4,})/,
+    /^\s*(\d{5,})\s*$/
+  ];
+
+  function uidFrom(v) {
+    if (!v) return "";
+    const s = String(v);
+    for (let i = 0; i < UID_RE.length; i++) {
+      const m = UID_RE[i].exec(s);
+      if (m && m[1]) return m[1];
+    }
+    return "";
+  }
+
+  function uidOf(card, aEl) {
+    const probes = [];
+    const push = (n) => {
+      if (!n || !n.getAttribute) return;
+      probes.push(
+        n.getAttribute("usercard"),
+        n.getAttribute("data-uid"),
+        n.getAttribute("uid"),
+        n.getAttribute("data-user-id"),
+        n.getAttribute("href")
+      );
+    };
+    push(aEl);
+    /* 作者往上三层：uid 常挂在头像卡 / head-info 那一层，
+       而不是昵称那个 <a> 上 */
+    if (aEl) {
+      let p = aEl.parentElement,
+        d = 0;
+      while (p && p !== card && d < 3) {
+        const u = uidFrom(
+          p.getAttribute && (p.getAttribute("usercard") || p.getAttribute("data-uid") || p.getAttribute("uid"))
+        );
+        if (u) return u;
+        try {
+          const inner = p.querySelector && p.querySelector("a[href*='/u/'],a[usercard],a[href*='/profile/']");
+          if (inner) {
+            const v = uidFrom(inner.getAttribute("usercard") || inner.getAttribute("href"));
+            if (v) return v;
+          }
+        } catch (e) {}
+        p = p.parentElement;
+        d++;
+      }
+    }
+    for (let i = 0; i < probes.length; i++) {
+      const u = uidFrom(probes[i]);
+      if (u) return u;
+    }
+    return "";
+  }
+
   /* 去重指纹：作者 + 正文前 60 字（分桶用）。
      展开全文只是在末尾追加，前 60 字不变，所以这个键在“折叠→展开”前后稳定；
      是否真的同一篇，还要同一桶里再比正文（见 samePost）。 */
@@ -772,7 +912,15 @@
         : "media";
       tail = "#" + src;
     }
-    return { key: (author || "?") + "\u0001" + tail, author, time, norm, len: norm.length, bodyEl };
+    return {
+      key: (author || "?") + "\u0001" + tail,
+      author,
+      uid: uidOf(card, aEl),
+      time,
+      norm,
+      len: norm.length,
+      bodyEl
+    };
   }
 
   /* 就地更新：展开全文之后正文变长，只换正文和附件，卡片顺序不动 */
@@ -796,18 +944,33 @@
     const nowLen = normText(sec.textContent).length;
     state.words += nowLen - oldLen;
     sec.__wbwLen = nowLen;
+    /* 正文长度单独记一份：判断"内容有没有变长"必须比正文，
+       拿整段（含题注、注脚）去比，正文永远显得比它短，就永远不刷新 */
+    sec.__wbwBodyLen = fp.len;
     sec.__wbwNorm = fp.norm;
+
+    /* uid 有时比正文晚一轮才出现，补到题注里，不重排整条 */
+    const head = sec.querySelector(".wbw-head");
+    if (head && fp.uid && !head.querySelector(".wbw-uid")) {
+      const u = el("span", "wbw-uid", "UID " + fp.uid);
+      const at = head.querySelector(".wbw-at");
+      if (at && at.nextSibling) head.insertBefore(u, at.nextSibling);
+      else if (at) head.appendChild(u);
+      else head.insertBefore(u, head.firstChild);
+    }
     return true;
   }
 
   function buildSection(card, fp) {
-    if (!fp.author && !fp.bodyEl) return null;
+    if (!fp.author && !fp.uid && !fp.bodyEl) return null;
 
     const sec = el("div", "wbw-sec");
 
-    if (fp.author || fp.time) {
+    if (fp.author || fp.time || fp.uid) {
       const head = el("div", "wbw-head");
-      head.textContent = "@" + (fp.author || "转载");
+      /* 题注 @昵称；昵称抓不到时退回 uid，绝不写“@转载”糊过去 */
+      head.appendChild(el("span", "wbw-at", "@" + (fp.author || fp.uid || "转载")));
+      if (fp.uid) head.appendChild(el("span", "wbw-uid", "UID " + fp.uid));
       if (fp.time) head.appendChild(el("span", "wbw-time", fp.time));
       sec.appendChild(head);
     }
@@ -854,6 +1017,89 @@
     return false;
   }
 
+  /* 侧栏、推荐位、热榜：这些地方出现的同一套卡片结构不是当前分组的内容。
+     旧实现是整页扫 article，所以右边栏、页脚推荐、浮层里的卡片
+     全被当成信息流排进文档，纸面才会混进没关注的人和推荐位。 */
+  const NOT_FEED_SEL = [
+    "aside",
+    '[role="complementary"]',
+    '[class*="right-col"]',
+    '[class*="right_col"]',
+    '[class*="RightSide"]',
+    '[class*="rightSide"]',
+    '[class*="side-bar"]',
+    '[class*="SideBar"]',
+    '[class*="hot-list"]',
+    '[class*="HotList"]',
+    '[class*="recommend-list"]',
+    '[class*="RecommendList"]'
+  ];
+
+  function inSideBox(n) {
+    for (let i = 0; i < NOT_FEED_SEL.length; i++) {
+      try {
+        if (n.closest(NOT_FEED_SEL[i])) return true;
+      } catch (e) {}
+    }
+    return false;
+  }
+
+  /* 源站自己 display:none 的容器 = SPA 缓存的另一个分组，不是当前内容。
+     只认 display，不认 visibility —— 源页面整体是被我们用 visibility 隐去的，
+     认 visibility 会把所有卡片都判成隐藏。 */
+  function hiddenByDisplay(n) {
+    let p = n,
+      d = 0;
+    while (p && p !== document.body && d < 10) {
+      try {
+        if (p.hidden) return true;
+        const st = p.getAttribute && p.getAttribute("style");
+        if (st && /display\s*:\s*none/i.test(st)) return true;
+        const cs = window.getComputedStyle ? window.getComputedStyle(p) : null;
+        if (cs && cs.display === "none") return true;
+      } catch (e) {}
+      p = p.parentElement;
+      d++;
+    }
+    return false;
+  }
+
+  function isAdCard(card) {
+    const cls = String(card.className || "");
+    if (/promote|Promote|feed[-_]?ad([_-]|$)|AdCard/i.test(cls)) return true;
+    try {
+      if (card.getAttribute("data-ad") === "1" || card.getAttribute("is-ad") === "1") return true;
+    } catch (e) {}
+    return false;
+  }
+
+  /* 「关注」「好友圈」里，微博会插进“你可能感兴趣”的卡片：
+     这种卡片头部挂一个「关注」按钮，而自己关注的人不会有。
+     这是判别“这条我到底关没关注”唯一可靠的信号。
+     只认「关注 / +关注 / 关注他」，不认「已关注 / 互相关注」。 */
+  function followButtonIn(card) {
+    let list;
+    try {
+      list = card.querySelectorAll('button,a,[role="button"],div[class*="Follow"]');
+    } catch (e) {
+      return null;
+    }
+    const max = Math.min(list.length, 16);
+    for (let i = 0; i < max; i++) {
+      const n = list[i];
+      const t = (n.textContent || "").trim();
+      if (!t || t.length > 4) continue;
+      if (!/^[+＋]?\s*(关注|关注他|关注她|添加关注)$/.test(t)) continue;
+      /* 正文、互动区里的“关注”二字不算，只认卡片头部那块 */
+      try {
+        if (n.closest('[class*="wbtext"],[class*="detail"],[class*="Feed_control"],[class*="toolbar"],[class*="WB_text"]'))
+          continue;
+      } catch (e) {}
+      return n;
+    }
+    return null;
+  }
+
   function collectCards() {
     let cards = [];
     for (const sel of S.card) {
@@ -863,7 +1109,66 @@
         });
       } catch (e) {}
     }
-    return cards.filter((c) => !isNestedCard(c));
+    cards = cards.filter((c) => !isNestedCard(c));
+
+    /* 原始候选留一份：切组判定要比“源页面这张卡还在不在”，
+       而不是“排版后的纸面上还有没有”。按分组做的过滤（未关注的人）
+       会让同一批节点在切组前后条数不同，用过滤后的集合比会误判成“换组了”。 */
+    state.rawList = cards.slice();
+
+    /* 不在信息流里的：侧栏 / 推荐位 / 源站隐藏的缓存分组 / 广告位 */
+    const before = cards.length;
+    cards = cards.filter((c) => !inSideBox(c) && !hiddenByDisplay(c) && !isAdCard(c));
+
+    /* 关注、好友圈下再剔掉“没关注的人”：这类卡片头部有「关注」按钮 */
+    if (state.feed === "follow" || state.feed === "friend") {
+      cards = cards.filter((c) => !followButtonIn(c));
+    }
+
+    /* 刚切过分组：源页面常把自己那一批旧卡片留在原地不换，
+       直接采会立刻把上个分组的内容重新排回纸面（看着像“又跳回去了”）。
+       判据不是“节点眼熟就算旧”，而是“整批原封不动”：
+         · 节点还是那批、条数没变少、正文一字未改  → 微博根本没换组，整批丢掉等新的；
+         · 节点少了一批 / 混进了新节点 / 正文改了  → 微博确实换了，照常采。 */
+    if (state.swapAt && state.prevCards && state.prevCards.size) {
+      const age = Date.now() - state.swapAt;
+      if (age < 5000) {
+        const prev = state.prevCards;
+        const raw = state.rawList && state.rawList.length ? state.rawList : cards;
+        const before = raw.length;
+        let anyNew = false;
+        for (let i = 0; i < raw.length; i++) {
+          const c = raw[i];
+          if (!prev.has(c)) {
+            anyNew = true;
+            break;
+          }
+          let now = "";
+          try {
+            now = normText(c.textContent).slice(0, 40);
+          } catch (e) {
+            anyNew = true;
+            break;
+          }
+          if (now !== prev.get(c)) {
+            anyNew = true;
+            break;
+          }
+        }
+        if (!anyNew && before >= prev.size) cards = [];
+        else {
+          state.prevCards = null;
+          state.swapAt = 0;
+        }
+      } else {
+        state.prevCards = null;
+        state.swapAt = 0;
+      }
+    }
+
+    /* popup 里能看到剔了几条，方便判断过滤是真生效还是源页面本来就没内容 */
+    state.skipped = before - cards.length;
+    return cards;
   }
 
   /* ============================================================
@@ -872,6 +1177,16 @@
   function render() {
     const doc = ensureDoc();
     const flow = state.flow;
+
+    /* 首屏还没点过分组标签：先问源页面现在是哪个分组。
+       问不出来就按“关注”算 —— 微博首页默认落在关注流，
+       这样首屏也会剔掉插进来的推荐卡。 */
+    if (!state.feed) {
+      const k = activeFeedKey();
+      state.feed = k || "follow";
+      if (k) markFeedTab(k);
+    }
+
     const cards = collectCards();
 
     /* SPA 换页：卡片全都不在了 → 清空重画 */
@@ -927,7 +1242,7 @@
       }
       if (owner) {
         /* 同一张卡片：内容可能刚被补长，就地更新正文，不重复插入 */
-        if (fp.len > (owner.__wbwLen || 0) + 4) refreshSection(owner, card, fp);
+        if (fp.len > (owner.__wbwBodyLen || 0) + 4) refreshSection(owner, card, fp);
         card.__wbwSec = state.epoch;
         syncMore(owner, card);
         return;
@@ -947,7 +1262,7 @@
       if (dup) {
         /* 同一内容来自另一个 DOM 节点：纸面上已经在的那一篇说了算。
            若这一份被展开得更长，就让它接管正文，否则直接跳过。 */
-        if (fp.len > (dup.__wbwLen || 0) + 4) {
+        if (fp.len > (dup.__wbwBodyLen || 0) + 4) {
           dup.__wbwCard = card;
           refreshSection(dup, card, fp);
           syncMore(dup, card);
@@ -963,6 +1278,7 @@
       sec.__wbwCard = card;
       sec.__wbwSig = fp.key;
       sec.__wbwLen = normText(sec.textContent).length;
+      sec.__wbwBodyLen = fp.len;
       sec.__wbwNorm = fp.norm;
       card.__wbwSec = state.epoch;
       card.__wbwSig = fp.key;
@@ -1189,6 +1505,129 @@
      ============================================================ */
   const CARD_SEL = S.card.join(",");
 
+  /* ---------------- 分组标签的安全校验 ----------------
+     血的教训：「关注」这个分组标签的文字，和页面上真实「关注」按钮的文字一模一样。
+     微博首页到处都是关注按钮（侧栏推荐人、卡片头部、关注推荐位），
+     它们的尺寸更小、排序更靠前，于是被当成 tab 点下去：
+     分组没切过去（看起来像“又跳回原分组”），账号却真的关注了陌生人。
+     从此点任何分组标签之前，先过下面三道闸。 */
+
+  const FOLLOW_TXT_RE = /^[+＋]?\s*(关注|关注他|关注她|添加关注|已关注|互相关注|取消关注)$/;
+
+  /* 节点自己或近亲带 follow / button 特征 = 会改账号状态的控件 */
+  function looksLikeFollowButton(n) {
+    if (!n || n.nodeType !== 1) return false;
+    let p = n,
+      d = 0;
+    while (p && p.nodeType === 1 && d < 4) {
+      try {
+        if (p.tagName === "BUTTON") return true;
+        const sig = String(p.className || "") + " " + String(p.getAttribute("action-type") || "");
+        if (/follow/i.test(sig)) return true;
+      } catch (e) {}
+      p = p.parentElement;
+      d++;
+    }
+    return false;
+  }
+
+  const TAB_ZONE_RE =
+    /(^|[-_ ])(tab|tabs|tablist|tabbar|nav|navbar|channel|header|menu|feedlist|feednav|topnav|midnav)([-_ ]|$)/i;
+
+  /* 成排出现的同类短标签，是 tab 栏最稳的结构特征（比 class 名可靠） */
+  function inTabRow(n) {
+    try {
+      const p = n.parentElement;
+      if (!p || p.nodeType !== 1 || p.children.length < 2) return false;
+      const cls = String(n.className || "");
+      let alike = 0;
+      let labelish = 0;
+      for (let i = 0; i < p.children.length; i++) {
+        const s = p.children[i];
+        if (s.nodeType !== 1) continue;
+        const st = (s.textContent || "").trim();
+        if (st && st.length <= 6) labelish++;
+        if (s.tagName === n.tagName && String(s.className || "") === cls) alike++;
+      }
+      return alike >= 2 && labelish >= 2;
+    } catch (e) {
+      return false;
+    }
+  }
+
+  /* 同一排兄弟里还坐着别的分组（推荐 / 最新 / 好友圈）——
+     这是“这里是分组栏”最硬的证据，改版改 class 也拆不掉。
+     真实的「关注」按钮旁边不可能并排放着“推荐/最新/好友圈”。 */
+  function inFeedRow(n) {
+    try {
+      const p = n.parentElement;
+      if (!p || p.nodeType !== 1 || p.children.length < 2) return false;
+      for (let i = 0; i < p.children.length; i++) {
+        const s = p.children[i];
+        if (s === n || s.nodeType !== 1) continue;
+        const st = (s.textContent || "").trim();
+        if (!st || st.length > 6) continue;
+        for (let k = 0; k < FEEDS.length; k++) {
+          if (FEEDS[k].re.test(st)) return true;
+        }
+      }
+      return false;
+    } catch (e) {
+      return false;
+    }
+  }
+
+  /* 往上 7 层找“这是不是一条 tab 栏”的证据 */
+  function isTabZone(n) {
+    let p = n,
+      d = 0;
+    while (p && p.nodeType === 1 && d < 7) {
+      try {
+        if (p.getAttribute("role") === "tab" || p.getAttribute("role") === "tablist") return true;
+        if (p.hasAttribute && p.hasAttribute("aria-selected")) return true;
+        const sig = String(p.className || "") + " " + String(p.id || "");
+        if (TAB_ZONE_RE.test(sig)) return true;
+      } catch (e) {}
+      p = p.parentElement;
+      d++;
+    }
+    return inTabRow(n) || inFeedRow(n);
+  }
+
+  /* 这个节点能不能安全地当成 key 分组的标签点下去 */
+  function safeFeedTarget(n, key) {
+    if (!n || n.nodeType !== 1) return false;
+    const f = feedRe(key);
+    if (!f) return false;
+    let t = "";
+    try {
+      t = (n.textContent || "").trim();
+    } catch (e) {
+      return false;
+    }
+    if (!t || t.length > 6) return false;
+    if (!f.test(t)) return false;
+    try {
+      if (n.closest(CARD_SEL)) return false; /* 卡片里的按钮 */
+      if (inSideBox(n)) return false; /* 侧栏、推荐位、热榜 */
+    } catch (e) {
+      return false;
+    }
+    /* 硬闸：任何 button / follow 控件一律不点，宁可切不过去 */
+    if (looksLikeFollowButton(n)) return false;
+    /* 「关注」歧义最大：必须能证明它待在 tab 栏里，否则绝不点 */
+    if (FOLLOW_TXT_RE.test(t) && !isTabZone(n)) return false;
+    if (!isTabZone(n)) {
+      /* 非 tab 栏里的同名文字，只认指向首页/分组路由的站内链接 */
+      let href = "";
+      try {
+        href = n.getAttribute("href") || (n.querySelector("a") && n.querySelector("a").getAttribute("href")) || "";
+      } catch (e) {}
+      if (!/^(https?:)?\/\/(www\.|s\.)?weibo\.com(\/)?(\?|$|#)|^\/\?|^\/$/.test(href)) return false;
+    }
+    return true;
+  }
+
   function feedRe(key) {
     for (let i = 0; i < FEEDS.length; i++) if (FEEDS[i].key === key) return FEEDS[i].re;
     return null;
@@ -1241,9 +1680,13 @@
         for (let k = 0; k < FEEDS.length; k++) {
           const f = FEEDS[k];
           if (!f.re.test(t)) continue;
+          /* 过了文字这一关还不算数：必须通过安全校验，
+             把「关注」按钮、侧栏链接、推荐位整批挡在候选之外 */
+          if (!safeFeedTarget(n, f.key)) continue;
+          const bonus = isTabZone(n) ? 5 : 0;
           /* 同一分组可能有好几个同名节点（顶部 tab、左侧导航、页脚链接），
              全留着按“像不像 tab”排序，点错了还能换下一个 */
-          map[f.key].push({ n: n, s: base });
+          map[f.key].push({ n: n, s: base + bonus });
         }
       }
     }
@@ -1271,20 +1714,32 @@
     return tabList(key)[0] || null;
   }
 
+  /* 源页面现在停在哪个分组：把每个分组的每个候选都看一遍，
+     按“激活态证据强度”取最高的那个。以前只看第一个候选，
+     而第一个候选可能压根不是 tab，整段判断就跟着错。 */
   function activeFeedKey() {
+    let best = "";
+    let bestScore = 0;
     for (let i = 0; i < FEEDS.length; i++) {
       const f = FEEDS[i];
-      const n = feedTabNode(f.key);
-      if (!n) continue;
-      const cls =
-        String(n.className || "") + " " + String((n.parentElement && n.parentElement.className) || "");
-      const on =
-        n.getAttribute("aria-selected") === "true" ||
-        n.getAttribute("aria-current") === "page" ||
-        /(^|[\s_-])(on|active|cur|current|selected)([\s_-]|\s|$)/i.test(cls);
-      if (on) return f.key;
+      const list = tabList(f.key);
+      for (let j = 0; j < list.length; j++) {
+        const n = list[j];
+        if (!n || n.isConnected === false) continue;
+        const cls =
+          String(n.className || "") + " " + String((n.parentElement && n.parentElement.className) || "");
+        let s = 0;
+        if (n.getAttribute("aria-selected") === "true") s += 4;
+        if (n.getAttribute("aria-current") === "page") s += 3;
+        if (/(^|[\s_-])(on|active|cur|current|selected)([\s_-]|\s|$)/i.test(cls)) s += 2;
+        if (isTabZone(n)) s += 2;
+        if (s > bestScore) {
+          bestScore = s;
+          best = f.key;
+        }
+      }
     }
-    return "";
+    return best;
   }
 
   function markFeedTab(key) {
@@ -1293,8 +1748,24 @@
     });
   }
 
-  function clearDoc() {
+  /* 旧分组卡片的文本快照。内容一字未变 = 微博还没换，别把它当新内容排回去。 */
+  function snapshotCards(list) {
+    const map = new Map();
+    (list || []).forEach((c) => {
+      if (!c || !c.isConnected) return;
+      try {
+        map.set(c, normText(c.textContent).slice(0, 40));
+      } catch (e) {}
+    });
+    return map;
+  }
+
+  function clearDoc(prevCards, presetSnap) {
     if (state.flow) state.flow.innerHTML = "";
+    /* 快照必须在点分组之前拍：点完源页面会同步搬走节点，
+       那之后再快照就只剩“还没被搬走的那一两张”，判据全废。 */
+    state.prevCards = presetSnap || snapshotCards(prevCards || state.cards);
+    state.swapAt = Date.now();
     state.cards = [];
     state.count = 0;
     state.figs = 0;
@@ -1319,9 +1790,48 @@
     flow.appendChild(el("div", "wbw-loading", text));
   }
 
+  /* ---------------- 兜底闸门 ----------------
+     自动点击期间，除了“我这一下本来就要点的那个 tab”，
+     任何落到 button / 关注控件 / “关注”二字上的点击，一律就地掐断。
+     选择器哪天又被微博改版绕过，这一层也不会让账号被莫名关注。 */
+  let pendingTab = null;
+  let guardInstalled = false;
+
+  function installClickGuard() {
+    if (guardInstalled) return;
+    guardInstalled = true;
+    document.addEventListener(
+      "click",
+      (ev) => {
+        if (!autoClicking) return;
+        const t = ev.target;
+        if (!t || t.nodeType !== 1) return;
+        if (pendingTab && (t === pendingTab || (pendingTab.contains && pendingTab.contains(t)))) return;
+        let txt = "";
+        try {
+          txt = (t.textContent || "").trim();
+        } catch (e) {}
+        const risky =
+          looksLikeFollowButton(t) || (txt.length <= 8 && FOLLOW_TXT_RE.test(txt));
+        if (!risky) return;
+        try {
+          ev.preventDefault();
+          ev.stopImmediatePropagation();
+        } catch (e) {}
+        state.blocked++;
+      },
+      true
+    );
+  }
+
   /* 找到并点一下源页面的同名分组。
      微博切分组后会把 tab 节点重建，缓存的旧节点点上去是空的，
-     所以节点一旦断开就强制重建映射再取一次。 */
+     所以节点一旦断开就强制重建映射再取一次。
+     点之前再过一遍安全校验；同一个 tab 节点只点一次（WeakSet），
+     杜绝反复点同一处把「关注」按钮一路点下去。 */
+  let clickedTabs = typeof WeakSet === "function" ? new WeakSet() : null;
+  let autoClicking = false;
+
   function clickFeedTab(key, idx) {
     const at = idx || 0;
     let list = tabList(key);
@@ -1334,22 +1844,33 @@
       node = list[Math.min(at, list.length - 1)] || null;
     }
     if (!node) return null;
+    /* 最后一米：真点之前再验一遍，绝不把「关注」按钮递到 click 上 */
+    if (!safeFeedTarget(node, key)) {
+      state.blocked++;
+      return null;
+    }
+    if (clickedTabs && clickedTabs.has(node)) return node;
+    if (clickedTabs) clickedTabs.add(node);
+
+    autoClicking = true;
+    pendingTab = node;
     try {
       node.click();
-    } catch (e) {}
-    const inner = node.querySelector && node.querySelector("a");
-    if (inner && inner !== node) {
-      try {
-        inner.click();
-      } catch (e) {}
+      const inner = node.querySelector && node.querySelector("a");
+      if (inner && inner !== node && !looksLikeFollowButton(inner)) inner.click();
+    } catch (e) {} finally {
+      setTimeout(() => {
+        autoClicking = false;
+        pendingTab = null;
+      }, 80);
     }
     return node;
   }
 
   /* 切组之后微博要过一会儿才把新卡片吐出来，多试几轮；
-     第一轮没成，重建映射再点一次（tab 节点常被重建）；
-     如果连源页面都没切到目标分组，说明点上的是别的同名链接（侧栏/页脚），
-     换下一个候选节点再点；到最后一轮还没内容，退成兜底文档，绝不留白纸。 */
+     第一轮没成，重建映射再点一次（tab 节点常被重建）。
+     这里刻意不“换下一个候选”——同名候选里混着「关注」按钮，
+     轮换等于连续把人关注一遍。找不到安全候选就直接报不可用。 */
   let switchTimer = null;
   function switchFeed(key) {
     if (!key || !state.flow) return;
@@ -1357,24 +1878,58 @@
       clearTimeout(switchTimer);
       switchTimer = null;
     }
+    const prevFeed = state.feed;
     state.feed = key;
     state.feedAt = Date.now();
     markFeedTab(key);
+    /* 每次切组是一次独立会话：同一节点在本会话内只点一次 */
+    clickedTabs = new WeakSet();
 
+    const oldCards = state.cards.slice();
+    const snap = snapshotCards(state.rawList && state.rawList.length ? state.rawList : oldCards);
     const node = clickFeedTab(key, 0);
-    clearDoc();
+    clearDoc(oldCards, snap);
+
+    /* 找不到任何通过安全校验的分组标签：不硬点、不留白，
+       把菜单栏亮着的分组退回真实分组，并说清楚是怎么回事 */
     if (!node) {
+      const back = activeFeedKey() || prevFeed;
+      state.feed = back || "";
+      state.feedAt = 0;
+      state.swapAt = 0;
+      state.prevCards = null;
+      markFeedTab(state.feed);
       renderPending("该分组暂不可用");
+      state.epoch++;
+      secBuckets.clear();
+      render();
       return;
     }
     renderPending("正在加载…");
 
     let round = 0;
-    let alt = 1;
     const giveUp = () => {
       if (state.count) return;
       if (!state.flow) return;
       if (state.flow.querySelector(".wbw-empty")) return;
+      const cur = activeFeedKey();
+      /* 微博压根没切过去（点的不是真 tab）：诚实地退回来，
+         把高亮落回实际分组，把切之前的纸面恢复，不假装切成功 */
+      if (cur && cur !== key && prevFeed) {
+        state.feed = cur;
+        state.feedAt = 0;
+        state.swapAt = 0;
+        state.prevCards = null;
+        state.flow.innerHTML = "";
+        state.epoch++;
+        secBuckets.clear();
+        state.count = 0;
+        state.figs = 0;
+        state.words = 0;
+        markFeedTab(cur);
+        render();
+        return;
+      }
       state.flow.innerHTML = "";
       state.words = 0;
       renderEmpty(state.flow);
@@ -1386,23 +1941,19 @@
       render();
       if (state.count > 0) return;
       round++;
-      /* 第 8 轮：还没内容就再点一次，节点被重建过、或者上一次点歪了 */
-      if (round === 8) {
-        const cur = activeFeedKey();
-        const wrongNode = cur && cur !== key;
+      /* 第 6 / 10 轮各补点一次：微博切分组会把 tab 节点重建，
+         缓存下来的旧节点点上去是空的。只用安全候选，不轮换。 */
+      if (round === 5 || round === 8) {
         tabMap = null;
         tabMapAt = 0;
-        const again = wrongNode
-          ? clickFeedTab(key, alt) || clickFeedTab(key, 0)
-          : clickFeedTab(key, 0);
-        if (wrongNode) alt++;
+        const again = clickFeedTab(key, 0);
         if (!again) {
           giveUp();
           return;
         }
-        if (wrongNode) renderPending("正在加载…");
+        renderPending("正在加载…");
       }
-      if (round < 20) {
+      if (round < 12) {
         switchTimer = setTimeout(tick, 420);
       } else {
         giveUp();
@@ -1599,6 +2150,7 @@
 
   function boot() {
     buildShell();
+    installClickGuard();
     const hasChrome = typeof chrome !== "undefined" && chrome.storage && chrome.storage.local;
     const start = (enabled) => {
       setOn(enabled !== false, false);
@@ -1652,10 +2204,10 @@
   if (typeof chrome !== "undefined" && chrome.runtime && chrome.runtime.onMessage) {
     chrome.runtime.onMessage.addListener((msg, sender, respond) => {
       if (msg === "wbw-status") {
-        respond({ count: state.count, on: state.on, figs: state.figs, paper: !!state.doc, src: state.srcCards, scr: state.scrollers, feed: state.feed, dups: state.dups });
+        respond({ count: state.count, on: state.on, figs: state.figs, paper: !!state.doc, src: state.srcCards, scr: state.scrollers, feed: state.feed, dups: state.dups, skip: state.skipped, blocked: state.blocked });
       } else if (msg === "wbw-toggle") {
         setOn(!state.on, true);
-        respond({ count: state.count, on: state.on, figs: state.figs, paper: !!state.doc, src: state.srcCards, scr: state.scrollers, feed: state.feed, dups: state.dups });
+        respond({ count: state.count, on: state.on, figs: state.figs, paper: !!state.doc, src: state.srcCards, scr: state.scrollers, feed: state.feed, dups: state.dups, skip: state.skipped, blocked: state.blocked });
       } else if (msg === "wbw-boss") {
         boss();
         respond({ ok: true });

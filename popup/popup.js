@@ -42,9 +42,11 @@ async function refresh() {
     $("#state").textContent = isWeibo ? "未注入" : "—";
     $("#count").textContent = "—";
     $("#src").textContent = "—";
+    $("#skip").textContent = "—";
     $("#scr").textContent = "—";
     $("#figs").textContent = "—";
     $("#dups").textContent = "—";
+    $("#blocked").textContent = "—";
     $("#host").className = "sub warn";
     if (isWeibo) $("#host").textContent = "请刷新页面后重试";
     return;
@@ -53,9 +55,11 @@ async function refresh() {
   $("#state").textContent = st.on ? "已开启" : "已关闭";
   $("#count").textContent = st.count || 0;
   $("#src").textContent = st.src == null ? "—" : st.src;
+  $("#skip").textContent = st.skip == null ? "—" : st.skip;
   $("#scr").textContent = st.scr == null ? "—" : st.scr;
   $("#figs").textContent = st.figs || 0;
   $("#dups").textContent = st.dups || 0;
+  $("#blocked").textContent = st.blocked == null ? 0 : st.blocked;
   setEnabledUI(true);
 }
 
@@ -65,9 +69,11 @@ $("#toggle").addEventListener("click", async () => {
     $("#state").textContent = st.on ? "已开启" : "已关闭";
     $("#count").textContent = st.count || 0;
     $("#src").textContent = st.src == null ? "—" : st.src;
+    $("#skip").textContent = st.skip == null ? "—" : st.skip;
     $("#scr").textContent = st.scr == null ? "—" : st.scr;
     $("#figs").textContent = st.figs || 0;
     $("#dups").textContent = st.dups || 0;
+  $("#blocked").textContent = st.blocked == null ? 0 : st.blocked;
   }
 });
 

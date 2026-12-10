@@ -48,7 +48,7 @@ html.wbw-on #wbw-lightbox video {
 /* ---------- 文档层 ---------- */
 #wbw-doc {
   position: absolute;
-  top: 152px;
+  top: 150px;
   left: 0;
   right: 0;
   z-index: 5;
@@ -57,7 +57,7 @@ html.wbw-on #wbw-lightbox video {
 }
 #wbw-doc.wbw-scroll {
   position: fixed;
-  top: 152px;
+  top: 150px;
   left: 0;
   right: 0;
   bottom: 22px;
@@ -183,6 +183,17 @@ html.wbw-on #wbw-lightbox video {
   margin-left: 7px;
 }
 
+/* 用户 id：昵称会改，数字 id 不会。做成灰色小字，
+   像文档里的“作者编号”，不抢正文的注意力 */
+#wbw-doc .wbw-head .wbw-uid {
+  font-weight: 400;
+  color: #b0b0b0;
+  font-size: 10.5px;
+  font-family: Consolas, "Courier New", monospace;
+  margin-left: 8px;
+  letter-spacing: 0;
+}
+
 /* 正文 */
 #wbw-doc .wbw-body {
   font-size: 14px;
@@ -288,7 +299,7 @@ html.wbw-on #wbw-lightbox video {
   top: 0;
   left: 0;
   right: 0;
-  height: 152px;
+  height: 150px;
   background: #f3f2f1;
   z-index: 2147483600;
   box-sizing: border-box;
@@ -469,7 +480,7 @@ html.wbw-on #wbw-lightbox video {
 #wbw-shell .wbw-tools {
   display: flex;
   align-items: stretch;
-  height: 90px;
+  height: 88px;
   background: #f3f2f1;
   box-sizing: border-box;
   overflow: hidden;
@@ -478,8 +489,8 @@ html.wbw-on #wbw-lightbox video {
 #wbw-shell .wbw-group {
   display: flex;
   flex-direction: column;
-  justify-content: space-between;
-  padding: 2px 7px 1px;
+  justify-content: flex-start;
+  padding: 3px 7px 1px;
   border-right: 1px solid #e0dedc;
   box-sizing: border-box;
 }
@@ -488,6 +499,7 @@ html.wbw-on #wbw-lightbox video {
   color: #7a7a7a;
   text-align: center;
   padding-top: 1px;
+  margin-top: auto;
   white-space: nowrap;
 }
 #wbw-shell .wbw-row {
@@ -507,6 +519,15 @@ html.wbw-on #wbw-lightbox video {
   border: 1px solid transparent;
   box-sizing: border-box;
 }
+#wbw-shell .wbw-btn.sm {
+  height: 21px;
+  min-width: 21px;
+  padding: 0 2px;
+}
+#wbw-shell .wbw-btn.tall {
+  height: 40px;
+  min-width: 30px;
+}
 #wbw-shell .wbw-btn:hover {
   background: #e9e7e5;
   border-color: #d8d6d4;
@@ -514,6 +535,12 @@ html.wbw-on #wbw-lightbox video {
 #wbw-shell .wbw-btn.txt {
   font-size: 13px;
   min-width: 22px;
+  gap: 3px;
+}
+#wbw-shell .wbw-btn.txt .caret {
+  color: #777;
+  font-size: 8px;
+  margin-left: 1px;
 }
 #wbw-shell .wbw-btn.txt.b {
   font-weight: 800;
@@ -527,53 +554,227 @@ html.wbw-on #wbw-lightbox video {
   text-decoration: underline;
   text-underline-offset: 1px;
 }
+#wbw-shell .wbw-btn.txt.strike {
+  text-decoration: line-through;
+  font-size: 12.5px;
+}
+#wbw-shell .wbw-btn.txt.sub,
+#wbw-shell .wbw-btn.txt.sup {
+  font-size: 12px;
+  font-family: Georgia, serif;
+}
+#wbw-shell .wbw-btn.txt.sub sub,
+#wbw-shell .wbw-btn.txt.sup sup {
+  font-size: 8px;
+  line-height: 0;
+}
 #wbw-shell .wbw-btn.txt.accent {
   border-bottom: 2px solid #c0392b;
 }
+/* 组内竖向细分隔线（Word 的段落组里用它隔开缩进、对齐、行距） */
+#wbw-shell .wbw-vline {
+  flex: 0 0 auto;
+  width: 1px;
+  height: 18px;
+  margin: 0 3px;
+  background: #dad8d6;
+}
+/* 剪贴板：大的粘贴按钮，图标在上、文字在下 */
+#wbw-shell .wbw-bigbtn {
+  flex: 0 0 auto;
+  min-width: 36px;
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  justify-content: flex-start;
+  gap: 1px;
+  padding: 4px 4px 2px;
+  border: 1px solid transparent;
+  border-radius: 2px;
+  box-sizing: border-box;
+}
+#wbw-shell .wbw-bigbtn:hover {
+  background: #e9e7e5;
+  border-color: #d8d6d4;
+}
+#wbw-shell .wbw-bigbtn .biglabel {
+  font-size: 9.5px;
+  line-height: 11px;
+  color: #4a4a4a;
+  white-space: nowrap;
+}
+#wbw-shell .wbw-bigbtn .caret {
+  font-size: 7px;
+  line-height: 7px;
+  color: #777;
+}
+#wbw-shell .wbw-g-clip .wbw-row,
+#wbw-shell .wbw-col {
+  flex: 0 0 auto;
+}
+#wbw-shell .wbw-col {
+  display: flex;
+  flex-direction: column;
+  gap: 1px;
+}
+#wbw-shell .wbw-g-style {
+  flex: 1 1 auto;
+  min-width: 0;
+}
+#wbw-shell .wbw-g-edit,
+#wbw-shell .wbw-g-voice,
+#wbw-shell .wbw-g-editor,
+#wbw-shell .wbw-g-clip,
+#wbw-shell .wbw-g-font,
+#wbw-shell .wbw-g-para {
+  flex: 0 0 auto;
+}
+/* 每组的最小宽度按内容定，窄屏时宁可裁掉样式库最后一列，
+   也不要把“剪贴板”三个字挤成竖排 */
+#wbw-shell .wbw-g-clip {
+  min-width: 74px;
+}
+#wbw-shell .wbw-g-font {
+  min-width: 276px;
+}
+#wbw-shell .wbw-g-para {
+  min-width: 196px;
+}
+#wbw-shell .wbw-g-edit {
+  min-width: 148px;
+}
+#wbw-shell .wbw-g-voice {
+  min-width: 46px;
+}
+#wbw-shell .wbw-g-editor {
+  border-right: 0;
+  min-width: 86px;
+  padding-right: 10px;
+}
+#wbw-shell .wbw-editorbtn {
+  font-size: 11.5px;
+  color: #2b579a;
+  white-space: nowrap;
+}
 #wbw-shell .wbw-fontbox {
+  flex: 0 0 auto;
   height: 26px;
   display: flex;
   align-items: center;
   justify-content: space-between;
-  padding: 0 7px;
+  padding: 0 6px;
   border: 1px solid #cdcbc9;
   border-radius: 2px;
   background: #fff;
-  font-size: 12px;
+  font-size: 11.5px;
   color: #222;
   box-sizing: border-box;
+  white-space: nowrap;
+  overflow: hidden;
 }
 #wbw-shell .wbw-fontbox .caret {
   color: #777;
   font-size: 8px;
-  margin-left: 8px;
+  margin-left: 5px;
+  flex: 0 0 auto;
 }
+/* 样式库：固定三行，按列向右铺，列宽固定 —— 真实 Word 就是这个行为 */
 #wbw-shell .wbw-styles {
-  display: flex;
-  flex-direction: column;
-  gap: 1px;
+  display: grid;
+  grid-template-rows: repeat(3, 14px);
+  grid-auto-flow: column;
+  grid-auto-columns: minmax(92px, 1fr);
+  gap: 1px 2px;
+  align-content: start;
+  justify-content: stretch;
   padding-bottom: 2px;
+  overflow: hidden;
 }
 #wbw-shell .wbw-style {
+  flex: 0 0 auto;
+  width: 92px;
+  height: 14px;
+  line-height: 14px;
   font-size: 11.5px;
-  line-height: 15px;
-  padding: 1px 5px;
-  border-left: 2px solid transparent;
+  padding: 0 5px;
+  box-sizing: border-box;
+  border: 1px solid #dcdad8;
+  background: #fff;
   white-space: nowrap;
-  color: #2b579a;
-  font-family: "DengXian", "等线", serif;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  color: #222;
+  font-family: "DengXian", "等线", "Microsoft YaHei", sans-serif;
 }
 #wbw-shell .wbw-style.s2 {
-  font-size: 11px;
+  font-size: 12.5px;
+  font-weight: 700;
+  color: #1a1a1a;
 }
 #wbw-shell .wbw-style.s3 {
-  font-size: 10.5px;
-  color: #333;
-  font-weight: 600;
+  font-size: 11.5px;
+  font-weight: 700;
+  color: #1a1a1a;
 }
 #wbw-shell .wbw-style.s4 {
-  font-size: 10.5px;
+  font-size: 11px;
+  font-weight: 600;
   color: #333;
+}
+#wbw-shell .wbw-style.s5 {
+  font-size: 11px;
+  color: #2b579a;
+}
+#wbw-shell .wbw-style.s6 {
+  font-size: 10.5px;
+  color: #666;
+}
+#wbw-shell .wbw-style.s7 {
+  font-weight: 700;
+  color: #1a1a1a;
+}
+#wbw-shell .wbw-style.s8 {
+  font-size: 10.5px;
+  letter-spacing: .6px;
+  color: #333;
+}
+#wbw-shell .wbw-style.s9 {
+  font-style: italic;
+  color: #4a4a4a;
+}
+#wbw-shell .wbw-style.s11 {
+  font-size: 10px;
+  color: #666;
+}
+#wbw-shell .wbw-style.s12 {
+  font-size: 10px;
+  color: #666;
+  font-style: italic;
+}
+#wbw-shell .wbw-style.s13 {
+  font-size: 10.5px;
+  color: #4a4a4a;
+  padding-left: 9px;
+  border-left: 2px solid #c9c7c5;
+}
+#wbw-shell .wbw-style.s14 {
+  font-size: 10.5px;
+  color: #4a4a4a;
+}
+#wbw-shell .wbw-style.s15 {
+  font-size: 10.5px;
+  color: #2b579a;
+}
+/* 窄窗减少样式库列数，宁可少显示几项，也不要露出半截被裁的格子 */
+@media (max-width: 1320px) {
+  #wbw-shell .wbw-style:nth-child(n + 13) {
+    display: none;
+  }
+}
+@media (max-width: 1140px) {
+  #wbw-shell .wbw-style:nth-child(n + 10) {
+    display: none;
+  }
 }
 
 /* ---------- 附件预览层 ---------- */
