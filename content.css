@@ -251,13 +251,30 @@ html.wbw-on #wbw-lightbox video {
   cursor: pointer;
 }
 
-/* 互动注脚 */
+/* 注脚：只放一个点赞入口（不再显示转赞评数字） */
 #wbw-doc .wbw-meta {
   font-size: 11px;
   color: #a3a3a3;
-  margin: 5px 0 0;
+  margin: 6px 0 0;
   line-height: 1.5;
-  pointer-events: none;
+}
+#wbw-doc .wbw-like {
+  display: inline-block;
+  font-size: 11.5px;
+  color: #7a7a7a;
+  text-decoration: none;
+  cursor: pointer;
+  padding: 0 3px;
+  border-radius: 2px;
+  user-select: none;
+}
+#wbw-doc .wbw-like:hover {
+  color: #0563c1;
+  text-decoration: underline;
+}
+#wbw-doc .wbw-like.on {
+  color: #c0392b;
+  text-decoration: none;
 }
 
 /* 兜底文档（登录页 / 无内容） */

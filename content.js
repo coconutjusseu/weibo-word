@@ -653,18 +653,31 @@
       if (t === "展开" || t === "收起" || t === "全文" || t === "查看全文" || t === "展开全文") n.remove();
     });
 
-    /* 间距忽大忽小的根源：源页面正文里塞了大量空 <p>、空 <div>、连续 <br>
-       和内联占位样式（高度/margin），clone 进 Word 后被 CSS 放大成一截截空白。
-       这里把纯空节点、连续换行和内联布局样式一并清掉，让间距只由我们的 CSS 决定。 */
+    /* 间距忽大忽小的根源：源页面正文里塞了大量空 <p>、<p><br></p>、空 <div>、
+       连续 <br> 和内联占位样式（高度/margin），clone 进 Word 后被 CSS 放大成
+       一截截空白。
+       1.9.8 的旧判据是"含 br 就留着"——结果 <p><br></p> 这种最常见的空行占位
+       全被保了下来，每个都占一行高度加段落 margin，所以间距看着还是不均。
+       这里改为只认"有效文字 + 实质内容"：没字、又没有图片/链接的，一律删。 */
     box.querySelectorAll("p,div,section,span").forEach((n) => {
-      if (n.querySelector("p,div,section,span,img,video,a,br")) return; /* 含实质内容就留着 */
-      if (!(n.textContent || "").trim()) n.remove();
+      const text = (n.textContent || "").replace(/[\s\u200b-\u200f\ufeff\u00a0]/g, "");
+      if (text) return; /* 有字就留 */
+      if (n.querySelector("img,video,audio,iframe,a")) return; /* 有实质内容就留 */
+      n.remove(); /* 其余都是空壳，含 <p><br></p> */
     });
-    let prevBr = null;
-    box.querySelectorAll("br").forEach((br) => {
-      if (prevBr && prevBr.parentNode === br.parentNode && prevBr.nextSibling === br) br.remove();
-      else prevBr = br;
+    /* 空壳删掉后原本被隔开的 <br> 会挨在一起，这里把连续换行并成一个 */
+    Array.prototype.slice.call(box.querySelectorAll("br")).forEach((br) => {
+      let prev = br.previousSibling;
+      while (prev && prev.nodeType === 3 && !String(prev.nodeValue || "").trim()) prev = prev.previousSibling;
+      if (prev && prev.nodeName === "BR") br.remove();
     });
+    /* 正文末尾的换行纯属多余，一并去掉 */
+    let last = box.lastChild;
+    while (last && (last.nodeName === "BR" || (last.nodeType === 3 && !String(last.nodeValue || "").trim()))) {
+      const gone = last;
+      last = last.previousSibling;
+      gone.remove();
+    }
     box.querySelectorAll("[style]").forEach((n) => {
       const s = String(n.getAttribute("style") || "").replace(
         /(?:^|;)\s*(?:height|min-height|max-height|margin|margin-top|margin-bottom|padding|padding-top|padding-bottom)\s*:[^;]*/gi,
@@ -720,56 +733,117 @@
     return wrap.childNodes.length > 1 ? wrap : null;
   }
 
-  /* 互动注脚的类型标签。真机上「转发/评论/赞」大多是图标（没有文字），
-     操作区 textContent 只剩「12 8 340」这种裸数字，看着莫名其妙。
-     这里逐项向上找属性/文字给数字配标签；认不出类型的数字一律不写。 */
-  const META_KIND = [
-    [/转发|forward|repost/i, "转发"],
-    [/评论|comment|reply|回复/i, "评论"],
-    [/赞|like|attitude|digg|喜欢/i, "赞"],
-    [/收藏|favor|collect|star/i, "收藏"],
-    [/分享|share/i, "分享"],
-    [/阅读|view|browse|浏览/i, "阅读"]
+  /* ---------------- 点赞 ----------------
+     转赞评的数字没意义（用户明确说不要），改成能直接点一个「赞」。
+     转发/评论要弹输入框、会露出微博界面，破坏 Word 伪装，所以只做点赞。
+     点赞只由用户点击触发；脚本自己绝不自动点赞，不碰账号状态。 */
+  const LIKE_SEL = [
+    '[action-type="feed_list_like"]',
+    '[action-type*="feed_list_like"]',
+    '[data-action="like"]',
+    '[class*="woo-like"]',
+    '[class*="toolbar_like"]'
   ];
 
-  function toolbarText(card) {
+  function likeNodeOf(card) {
+    for (let i = 0; i < LIKE_SEL.length; i++) {
+      let hit = null;
+      try {
+        card.querySelectorAll(LIKE_SEL[i]).forEach((n) => {
+          if (!hit) hit = n;
+        });
+      } catch (e) {}
+      if (hit) return hit;
+    }
+    /* 兜底：工具栏里文字以「赞」开头的最后一项（微博工具栏最右就是赞） */
     const tb = q(card, S.toolbar);
-    if (!tb) return "";
-    const out = [];
-    const seen = {};
-    const leaves = tb.querySelectorAll("a,button,span,li,div,em,i,b");
-    leaves.forEach((n) => {
-      if (n.querySelector("a,button,span,li,div")) return; /* 只看最末层，避免父项重复读数字 */
-      const num = String(n.textContent || "").match(/\d[\d,\.万kK]*\s*$/);
-      if (!num) return;
-      const value = num[0].trim();
-      let sig = String(n.textContent || "") + " ";
-      let p = n;
-      for (let d = 0; p && d < 3; p = p.parentElement, d++) {
-        if (p.getAttribute) {
-          sig += String(p.getAttribute("action-type") || "") + " ";
-          sig += String(p.getAttribute("data-action") || "") + " ";
-          sig += String(p.getAttribute("aria-label") || "") + " ";
-          sig += String(p.getAttribute("title") || "") + " ";
-          sig += String(p.className || "") + " ";
-        }
-      }
-      let label = "";
-      for (let i = 0; i < META_KIND.length; i++) {
-        if (META_KIND[i][0].test(sig)) {
-          label = META_KIND[i][1];
-          break;
-        }
-      }
-      if (!label) return; /* 认不出是什么的数字，宁可不写，也不留裸数字 */
-      const item = label + " " + value;
-      if (!seen[item]) {
-        seen[item] = 1;
-        out.push(item);
-      }
+    if (!tb) return null;
+    let leaf = null;
+    tb.querySelectorAll("a,button,span,div,li").forEach((n) => {
+      if (leaf) return;
+      if (n.querySelector("a,button,span,div,li")) return;
+      if (!/^赞/.test((n.textContent || "").trim())) return;
+      leaf = n;
     });
-    if (!out.length) return "";
-    return out.join(" · ").slice(0, 60);
+    if (!leaf) return null;
+    /* 真正触发微博点赞的通常是外面那层 a/button，往上找一层 */
+    let p = leaf,
+      d = 0;
+    while (p && p !== tb && d < 4) {
+      if (p.tagName === "A" || p.tagName === "BUTTON") return p;
+      p = p.parentElement;
+      d++;
+    }
+    return leaf;
+  }
+
+  function likeStateOf(node) {
+    let p = node,
+      d = 0;
+    while (p && p.nodeType === 1 && d < 3) {
+      const cls = String(p.className || "");
+      const at = String(p.getAttribute("action-type") || "");
+      if (/liked|like-active|like_actived|is-liked/i.test(cls) || /liked/i.test(at)) return true;
+      p = p.parentElement;
+      d++;
+    }
+    return false;
+  }
+
+  function paintLike(a, node) {
+    const liked = node ? likeStateOf(node) : false;
+    a.classList.toggle("on", liked);
+    a.textContent = liked ? "已赞" : "赞";
+  }
+
+  function buildLike(card) {
+    const node = likeNodeOf(card);
+    if (!node) return null; /* 认不出点赞按钮就不给入口，避免点了没反应 */
+    const a = el("a", "wbw-like");
+    paintLike(a, node);
+    a.addEventListener("click", (ev) => {
+      ev.preventDefault();
+      ev.stopPropagation();
+      const n = likeNodeOf(card);
+      if (!n) return;
+      if (likeStateOf(n)) {
+        paintLike(a, n);
+        return;
+      }
+      try {
+        n.click();
+      } catch (e) {}
+      /* 点完从源页面读回真实状态，不自己骗自己 */
+      [180, 600, 1300].forEach((ms) =>
+        setTimeout(() => {
+          const n2 = likeNodeOf(card);
+          if (n2) paintLike(a, n2);
+        }, ms)
+      );
+    });
+    return a;
+  }
+
+  /* 就地更新时同步点赞入口：原来有就刷新状态，没有就补一个 */
+  function syncLike(sec, card) {
+    const old = sec.querySelector(".wbw-like");
+    const node = likeNodeOf(card);
+    if (!node) {
+      if (old) old.remove();
+      return;
+    }
+    if (old) {
+      paintLike(old, node);
+      return;
+    }
+    const a = buildLike(card);
+    if (!a) return;
+    let meta = sec.querySelector(".wbw-meta");
+    if (!meta) {
+      meta = el("div", "wbw-meta");
+      sec.appendChild(meta);
+    }
+    meta.appendChild(a);
   }
 
   /* 归一化：去掉空白与零宽字符，用来做去重指纹和长度比较。
@@ -1063,6 +1137,9 @@
       else if (at) head.appendChild(u);
       else head.insertBefore(u, head.firstChild);
     }
+
+    /* 点赞入口随卡片内容一起刷新（按钮可能晚一轮才出现、已赞状态也可能变） */
+    syncLike(sec, card);
     return true;
   }
 
@@ -1095,8 +1172,12 @@
 
     if (figs) sec.appendChild(figs);
 
-    const meta = toolbarText(card);
-    if (meta) sec.appendChild(el("div", "wbw-meta", meta));
+    const like = buildLike(card);
+    if (like) {
+      const meta = el("div", "wbw-meta");
+      meta.appendChild(like);
+      sec.appendChild(meta);
+    }
 
     return sec;
   }
