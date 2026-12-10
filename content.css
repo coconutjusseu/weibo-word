@@ -79,12 +79,13 @@ html.wbw-on #wbw-lightbox video {
   counter-reset: none;
 }
 
-/* 条目 */
+/* 条目：间距固定、每篇一致。旧版 padding 与 margin 叠加，再加上源页面
+   克隆进来的空节点撑高，造成微博之间忽大忽小的空白；现在只留一道分隔线和一段固定留白。 */
 #wbw-doc .wbw-sec {
   display: block;
-  border-bottom: 1px solid #ededed;
-  padding: 0 0 15px;
-  margin: 0 0 15px;
+  border-bottom: 1px solid #f0f0f0;
+  padding: 0 0 16px;
+  margin: 0 0 16px;
 }
 #wbw-doc .wbw-sec:last-of-type {
   border-bottom: 0;
@@ -204,7 +205,12 @@ html.wbw-on #wbw-lightbox video {
   text-align: justify;
 }
 #wbw-doc .wbw-body p {
-  margin: 0 0 6px;
+  margin: 0 0 4px;
+}
+#wbw-doc .wbw-body p:empty,
+#wbw-doc .wbw-body br:first-child,
+#wbw-doc .wbw-body br:last-child {
+  display: none;
 }
 #wbw-doc .wbw-body a,
 #wbw-doc .wbw-body a * {

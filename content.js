@@ -653,6 +653,27 @@
       if (t === "展开" || t === "收起" || t === "全文" || t === "查看全文" || t === "展开全文") n.remove();
     });
 
+    /* 间距忽大忽小的根源：源页面正文里塞了大量空 <p>、空 <div>、连续 <br>
+       和内联占位样式（高度/margin），clone 进 Word 后被 CSS 放大成一截截空白。
+       这里把纯空节点、连续换行和内联布局样式一并清掉，让间距只由我们的 CSS 决定。 */
+    box.querySelectorAll("p,div,section,span").forEach((n) => {
+      if (n.querySelector("p,div,section,span,img,video,a,br")) return; /* 含实质内容就留着 */
+      if (!(n.textContent || "").trim()) n.remove();
+    });
+    let prevBr = null;
+    box.querySelectorAll("br").forEach((br) => {
+      if (prevBr && prevBr.parentNode === br.parentNode && prevBr.nextSibling === br) br.remove();
+      else prevBr = br;
+    });
+    box.querySelectorAll("[style]").forEach((n) => {
+      const s = String(n.getAttribute("style") || "").replace(
+        /(?:^|;)\s*(?:height|min-height|max-height|margin|margin-top|margin-bottom|padding|padding-top|padding-bottom)\s*:[^;]*/gi,
+        ""
+      );
+      if (s.trim()) n.setAttribute("style", s.trim());
+      else n.removeAttribute("style");
+    });
+
     const frag = document.createDocumentFragment();
     while (box.firstChild) frag.appendChild(box.firstChild);
     return frag;
@@ -699,14 +720,56 @@
     return wrap.childNodes.length > 1 ? wrap : null;
   }
 
+  /* 互动注脚的类型标签。真机上「转发/评论/赞」大多是图标（没有文字），
+     操作区 textContent 只剩「12 8 340」这种裸数字，看着莫名其妙。
+     这里逐项向上找属性/文字给数字配标签；认不出类型的数字一律不写。 */
+  const META_KIND = [
+    [/转发|forward|repost/i, "转发"],
+    [/评论|comment|reply|回复/i, "评论"],
+    [/赞|like|attitude|digg|喜欢/i, "赞"],
+    [/收藏|favor|collect|star/i, "收藏"],
+    [/分享|share/i, "分享"],
+    [/阅读|view|browse|浏览/i, "阅读"]
+  ];
+
   function toolbarText(card) {
     const tb = q(card, S.toolbar);
     if (!tb) return "";
-    let t = (tb.textContent || "").replace(/\s+/g, " ").trim();
-    if (!t) return "";
-    t = t.replace(/(转发|评论|赞|收藏|分享|阅读)/g, " · $1").replace(/^[\s·]+/, "");
-    if (t.length > 60) t = t.slice(0, 60);
-    return t;
+    const out = [];
+    const seen = {};
+    const leaves = tb.querySelectorAll("a,button,span,li,div,em,i,b");
+    leaves.forEach((n) => {
+      if (n.querySelector("a,button,span,li,div")) return; /* 只看最末层，避免父项重复读数字 */
+      const num = String(n.textContent || "").match(/\d[\d,\.万kK]*\s*$/);
+      if (!num) return;
+      const value = num[0].trim();
+      let sig = String(n.textContent || "") + " ";
+      let p = n;
+      for (let d = 0; p && d < 3; p = p.parentElement, d++) {
+        if (p.getAttribute) {
+          sig += String(p.getAttribute("action-type") || "") + " ";
+          sig += String(p.getAttribute("data-action") || "") + " ";
+          sig += String(p.getAttribute("aria-label") || "") + " ";
+          sig += String(p.getAttribute("title") || "") + " ";
+          sig += String(p.className || "") + " ";
+        }
+      }
+      let label = "";
+      for (let i = 0; i < META_KIND.length; i++) {
+        if (META_KIND[i][0].test(sig)) {
+          label = META_KIND[i][1];
+          break;
+        }
+      }
+      if (!label) return; /* 认不出是什么的数字，宁可不写，也不留裸数字 */
+      const item = label + " " + value;
+      if (!seen[item]) {
+        seen[item] = 1;
+        out.push(item);
+      }
+    });
+    if (!out.length) return "";
+    return out.join(" · ").slice(0, 60);
   }
 
   /* 归一化：去掉空白与零宽字符，用来做去重指纹和长度比较。
@@ -721,9 +784,12 @@
      长微博的完整文本往往在另一个 hidden 节点里，
      所以“全文”选择器排在最前，且优先挑长的。 */
   function textNodeOf(card) {
+    /* 跨所有选择器取最长的正文节点。旧版按选择器顺序“命中即返回”，
+       真机上折叠正文排在全文节点前面时，永远只拿到截断版，
+       于是展开后正文看着没变化。这里改成长度优先，并跳过含展开入口的节点。 */
+    let best = null;
+    let bestLen = 0;
     for (let i = 0; i < S.text.length; i++) {
-      let best = null;
-      let bestLen = 0;
       try {
         card.querySelectorAll(S.text[i]).forEach((n) => {
           const len = normText(n.textContent).length;
@@ -733,38 +799,57 @@
           }
         });
       } catch (e) {}
-      if (best) return best;
     }
-    return null;
+    return best;
   }
 
   /* ---------------- 长微博：展开全文 ---------------- */
-  const EXPAND_RE = /^(展开全文|查看全文|显示全文|点击展开|点此展开|全文|展开)$/;
+  /* 真机上「展开全文」常带箭头、省略号或图标子元素（<a><span>展开全文<i/></span></a>），
+     旧的精确正则 + children.length>1 直接跳过，结果是文档里的入口点了没反应。
+     这里按“去掉装饰符号后的短标签”认，并允许图标 + 文字两层子元素。 */
+  const EXPAND_SET = /^(展开全文|查看全文|显示全文|点击展开|点此展开|展开更多|查看更多|展开|全文)$/;
+
+  function expandLabelOf(n) {
+    const t = normText(n && n.textContent)
+      .replace(/[…⋯>》»▾▼∨⌄→✓]/g, "")
+      .replace(/\.+$/g, "");
+    return t.length <= 12 ? t : "";
+  }
+  function isExpandLabel(t) {
+    return !!t && EXPAND_SET.test(t);
+  }
+  function expandTargets(card) {
+    const all = [];
+    try {
+      card.querySelectorAll('a,span,div,em,i,b,button,[role="button"],[action-type]').forEach((n) => {
+        if (!isExpandLabel(expandLabelOf(n))) return;
+        /* 展开控件本身绝不会是关注按钮；真点之前再过一遍硬特征 */
+        if (typeof hardFollowControl === "function" && hardFollowControl(n)) return;
+        all.push(n);
+      });
+    } catch (e) {}
+    /* 父节点和子节点常同时命中（<a><span>展开全文</span></a>），
+       只点最内层，避免一次点击冒泡触发两次、点了又收回去 */
+    return all.filter((n) => !all.some((m) => m !== n && n.contains(m)));
+  }
 
   function expandNodeOf(card) {
-    let hit = null;
-    try {
-      const list = card.querySelectorAll('a,span,div,em,i,b,button,[role="button"]');
-      for (let i = 0; i < list.length; i++) {
-        const n = list[i];
-        if (n.children.length > 1) continue;
-        const t = normText(n.textContent);
-        if (!EXPAND_RE.test(t)) continue;
-        /* 光写“展开”的可能是“展开更多评论”，要 class/action-type 佐证 */
-        if (t === "展开" || t === "全文") {
-          const sig = String(n.className || "") + " " + String(n.getAttribute("action-type") || "");
-          if (!/expand|full|more|fold/i.test(sig)) continue;
-        }
-        hit = n;
+    const list = expandTargets(card);
+    if (!list.length) return null;
+    /* 带 expand/full 特征的优先，否则取 DOM 里最靠后的（正文末尾那个） */
+    let best = list[list.length - 1];
+    for (let i = 0; i < list.length; i++) {
+      const n = list[i];
+      const sig =
+        String(n.className || "") +
+        " " + String(n.getAttribute("action-type") || "") +
+        " " + String(n.getAttribute("node-type") || "");
+      if (/expand|full|fold|unfold|more/i.test(sig)) {
+        best = n;
         break;
       }
-    } catch (e) {}
-    if (!hit) {
-      try {
-        hit = card.querySelector('[action-type*="expand"],[action-type*="feed_list_expand"]');
-      } catch (e) {}
     }
-    return hit;
+    return best;
   }
 
   /* 明确表示“正文被折叠”的字样。只有这类才值得替用户自动点一下；
@@ -816,18 +901,21 @@
     link.addEventListener("click", (ev) => {
       ev.preventDefault();
       ev.stopPropagation();
+      /* 手动点 = 用户明确要全文，清掉自动展开的次数/节流限制 */
       card.__wbwExpN = 0;
       card.__wbwExpAt = 0;
       card.__wbwExpOk = 0;
       card.__wbwExpBase = null;
-      const n = expandNodeOf(card);
-      if (n) {
+      /* 真机上展开入口常是 <a><span>展开全文</span></a>，事件可能绑在任一层。
+         把去重后的候选都点一遍，避免只点父/只点子而没触发。 */
+      const targets = expandTargets(card);
+      targets.forEach((n) => {
         try {
           n.click();
         } catch (e) {}
-      }
-      setTimeout(render, 300);
-      setTimeout(render, 900);
+      });
+      /* 微博展开全文可能是异步补入正文，多给几次重绘机会 */
+      [120, 350, 800, 1500, 2600].forEach((ms) => setTimeout(render, ms));
     });
     const meta = sec.querySelector(".wbw-meta");
     if (meta) sec.insertBefore(link, meta);
