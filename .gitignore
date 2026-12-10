@@ -1,0 +1,6 @@
+# 本地临时文件（扩展本身不需要任何依赖）
+node_modules/
+*.zip
+*.log
+.DS_Store
+Thumbs.db
