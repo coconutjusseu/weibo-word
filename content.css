@@ -35,6 +35,19 @@ html.wbw-on [data-wbw-src] {
   opacity: 0 !important;
   pointer-events: none !important;
 }
+/* 点「赞 / 展开全文」的那 300 毫秒：把这条卡片的可交互性还回去。
+   仍然 opacity:0（肉眼完全看不见），但 visibility / pointer-events 恢复，
+   微博自己的点击处理器才会认这次点击。点完立刻收回。 */
+html.wbw-on [data-wbw-src].wbw-touch,
+html.wbw-on [data-wbw-src].wbw-touch * {
+  visibility: visible !important;
+  pointer-events: auto !important;
+}
+/* 同一瞬间让我们自己的文档层不接管指针，免得点被它吃掉 */
+#wbw-shell.wbw-pass,
+#wbw-shell.wbw-pass * {
+  pointer-events: none !important;
+}
 html.wbw-on img,
 html.wbw-on video,
 html.wbw-on canvas {
@@ -84,8 +97,8 @@ html.wbw-on #wbw-lightbox video {
 #wbw-doc .wbw-sec {
   display: block;
   border-bottom: 1px solid #f0f0f0;
-  padding: 0 0 16px;
-  margin: 0 0 16px;
+  padding: 0 0 12px;
+  margin: 0 0 12px;
 }
 #wbw-doc .wbw-sec:last-of-type {
   border-bottom: 0;
@@ -205,7 +218,10 @@ html.wbw-on #wbw-lightbox video {
   text-align: justify;
 }
 #wbw-doc .wbw-body p {
-  margin: 0 0 4px;
+  margin: 0 0 6px;
+}
+#wbw-doc .wbw-body p:last-child {
+  margin-bottom: 0;
 }
 #wbw-doc .wbw-body p:empty,
 #wbw-doc .wbw-body br:first-child,
@@ -275,6 +291,10 @@ html.wbw-on #wbw-lightbox video {
 #wbw-doc .wbw-like.on {
   color: #c0392b;
   text-decoration: none;
+}
+#wbw-doc .wbw-like.busy {
+  color: #b0b0b0;
+  cursor: default;
 }
 
 /* 兜底文档（登录页 / 无内容） */

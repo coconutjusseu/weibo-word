@@ -629,66 +629,138 @@
   /* ============================================================
      3. 把一条微博变成文档里的一段
      ============================================================ */
-  function cleanClone(src) {
-    const box = src.cloneNode(true);
-    box
-      .querySelectorAll("[data-wbw-owned],.wbw-hide,.wbw-head,.wbw-figs,.wbw-meta,.wbw-emo,script,style,noscript")
-      .forEach((n) => n.remove());
+  /* 正文扁平化：微博正文里 <div> / <p> / <br> 混着用，每层又各自带
+     margin / line-height，克隆进文档后各段高度不一致，一眼看过去就是
+     "间距忽大忽小"。这里把整棵正文按「块边界」切成段落，统一输出成
+     一层 <p>：段间距只由我们的一条 CSS 决定，绝对均匀。
+     inline 元素（@链接、话题、加粗）整棵保留，不影响可读性。 */
+  const PARA_BLOCK =
+    /^(DIV|SECTION|ARTICLE|P|BLOCKQUOTE|LI|UL|OL|H[1-6]|FIGURE|HEADER|FOOTER|ASIDE|MAIN|NAV|TABLE|TBODY|TR|TD|DL|DT|DD|FORM|FIELDSET|DETAILS|SUMMARY|HR)$/;
 
-    /* 表情图 → 文字；其它图一律不带 */
+  function toParagraphs(root) {
+    const frag = document.createDocumentFragment();
+    let cur = null;
+    const push = (node) => {
+      if (!cur) cur = [];
+      cur.push(node);
+    };
+    const flush = () => {
+      const seg = cur;
+      cur = null;
+      if (!seg || !seg.length) return;
+      while (seg.length && seg[0].nodeType === 3 && !String(seg[0].nodeValue || "").trim()) seg.shift();
+      while (seg.length && seg[seg.length - 1].nodeType === 3 && !String(seg[seg.length - 1].nodeValue || "").trim()) seg.pop();
+      if (!seg.length) return;
+      const text = seg.map((n) => (n.textContent == null ? "" : n.textContent)).join("").replace(/[\s\u200b-\u200f\ufeff\u00a0]/g, "");
+      const hasLink = seg.some((n) => n.nodeType === 1 && n.querySelector && n.querySelector("a[href]"));
+      if (!text && !hasLink) return; /* 空壳段落一律不出 */
+      const p = document.createElement("p");
+      p.className = "wbw-p";
+      seg.forEach((n) => p.appendChild(n));
+      frag.appendChild(p);
+    };
+    const walk = (box) => {
+      Array.prototype.slice.call(box.childNodes).forEach((n) => {
+        if (n.nodeType === 3) {
+          const t = String(n.nodeValue == null ? "" : n.nodeValue).replace(/[\r\n\t]+/g, " ");
+          push(document.createTextNode(t));
+          return;
+        }
+        if (n.nodeType !== 1) return;
+        const tag = n.nodeName;
+        if (tag === "BR") {
+          flush();
+          return;
+        }
+        if (PARA_BLOCK.test(tag)) {
+          flush();
+          walk(n);
+          flush();
+          return;
+        }
+        push(n); /* inline 整棵搬进当前段落 */
+      });
+    };
+    walk(root);
+    flush();
+    return frag;
+  }
+
+  /* 正文重建：只留文字，段落完全由我们自己生成。
+     1.9.8 / 1.9.9 都是"克隆原 DOM 再清理空节点"，可源站正文里的
+     <p><br></p>、行内 margin/padding、-webkit-line-clamp 千奇百怪，
+     永远清不干净，纸上间距就永远忽大忽小。
+     这一版彻底不克隆结构：把正文节点走一遍只收文字
+     （<br> 与块级边界算换行，表情图取 alt），再按行切成 <p>。
+     一段一个 <p>，段间距只由一条 CSS 决定，数学上不可能不均匀。 */
+  const TEXT_SKIP_SEL =
+    '[class*="Feed_control"],[class*="toolbar"],[class*="card-act"],[class*="head-info"],' +
+    '[class*="Feed_head"],footer,script,style,noscript,[data-wbw-owned],.wbw-hide,.wbw-emo';
+
+  function bodyTextOf(src) {
+    const box = src.cloneNode(true);
+    try {
+      box.querySelectorAll(TEXT_SKIP_SEL).forEach((n) => n.remove());
+    } catch (e) {}
+
+    /* 表情图 → 文字；其它图一律不带到纸上 */
     box.querySelectorAll("img").forEach((img) => {
       const alt = (img.getAttribute("alt") || "").trim();
       const cls = typeof img.className === "string" ? img.className : "";
       const emo = /emoticon|emoji/i.test(cls) || (alt.charAt(0) === "[" && alt.length <= 12);
-      if (emo && alt) img.parentNode.replaceChild(document.createTextNode(" " + alt + " "), img);
+      if (emo && alt) img.parentNode.replaceChild(document.createTextNode(alt), img);
       else img.remove();
     });
-
     box.querySelectorAll("video,source,canvas,svg,iframe,button,audio").forEach((n) => n.remove());
 
-    /* 站内的"展开/收起"这类操作字 */
-    box.querySelectorAll("a,span,div,em,i,b").forEach((n) => {
-      if (n.children.length) return;
-      const t = (n.textContent || "").trim();
-      if (t === "展开" || t === "收起" || t === "全文" || t === "查看全文" || t === "展开全文") n.remove();
+    /* 站内「展开全文 / 收起」这类操作字是界面，不属于正文。
+       真机上它常是 <a><span>展开全文<i/></span></a>——只看叶子节点是认不出来的
+       （每个叶子都带着子元素），所以这里对每个元素整体取"去装饰后的短标签"。 */
+    box.querySelectorAll("a,span,div,em,i,b,button,[action-type]").forEach((n) => {
+      if (isExpandLabel(expandLabelOf(n))) n.remove();
     });
 
-    /* 间距忽大忽小的根源：源页面正文里塞了大量空 <p>、<p><br></p>、空 <div>、
-       连续 <br> 和内联占位样式（高度/margin），clone 进 Word 后被 CSS 放大成
-       一截截空白。
-       1.9.8 的旧判据是"含 br 就留着"——结果 <p><br></p> 这种最常见的空行占位
-       全被保了下来，每个都占一行高度加段落 margin，所以间距看着还是不均。
-       这里改为只认"有效文字 + 实质内容"：没字、又没有图片/链接的，一律删。 */
-    box.querySelectorAll("p,div,section,span").forEach((n) => {
-      const text = (n.textContent || "").replace(/[\s\u200b-\u200f\ufeff\u00a0]/g, "");
-      if (text) return; /* 有字就留 */
-      if (n.querySelector("img,video,audio,iframe,a")) return; /* 有实质内容就留 */
-      n.remove(); /* 其余都是空壳，含 <p><br></p> */
-    });
-    /* 空壳删掉后原本被隔开的 <br> 会挨在一起，这里把连续换行并成一个 */
-    Array.prototype.slice.call(box.querySelectorAll("br")).forEach((br) => {
-      let prev = br.previousSibling;
-      while (prev && prev.nodeType === 3 && !String(prev.nodeValue || "").trim()) prev = prev.previousSibling;
-      if (prev && prev.nodeName === "BR") br.remove();
-    });
-    /* 正文末尾的换行纯属多余，一并去掉 */
-    let last = box.lastChild;
-    while (last && (last.nodeName === "BR" || (last.nodeType === 3 && !String(last.nodeValue || "").trim()))) {
-      const gone = last;
-      last = last.previousSibling;
-      gone.remove();
-    }
-    box.querySelectorAll("[style]").forEach((n) => {
-      const s = String(n.getAttribute("style") || "").replace(
-        /(?:^|;)\s*(?:height|min-height|max-height|margin|margin-top|margin-bottom|padding|padding-top|padding-bottom)\s*:[^;]*/gi,
-        ""
-      );
-      if (s.trim()) n.setAttribute("style", s.trim());
-      else n.removeAttribute("style");
-    });
+    const out = [];
+    const walk = (n) => {
+      Array.prototype.slice.call(n.childNodes).forEach((c) => {
+        if (c.nodeType === 3) {
+          out.push(String(c.nodeValue == null ? "" : c.nodeValue));
+          return;
+        }
+        if (c.nodeType !== 1) return;
+        if (c.nodeName === "BR") {
+          out.push("\n");
+          return;
+        }
+        if (PARA_BLOCK.test(c.nodeName)) {
+          out.push("\n");
+          walk(c);
+          out.push("\n");
+          return;
+        }
+        walk(c);
+      });
+    };
+    walk(box);
+    return out.join("");
+  }
 
+  function cleanClone(src) {
     const frag = document.createDocumentFragment();
-    while (box.firstChild) frag.appendChild(box.firstChild);
+    String(bodyTextOf(src) || "")
+      .split(/\n+/)
+      .forEach((line) => {
+        const t = line
+          .replace(/[\u200b-\u200f\ufeff]/g, "")
+          .replace(/\u00a0/g, " ")
+          .replace(/[ \t\r\f\v]+/g, " ")
+          .trim();
+        if (!t) return;
+        const p = document.createElement("p");
+        p.className = "wbw-p";
+        p.textContent = t;
+        frag.appendChild(p);
+      });
     return frag;
   }
 
@@ -736,56 +808,120 @@
   /* ---------------- 点赞 ----------------
      转赞评的数字没意义（用户明确说不要），改成能直接点一个「赞」。
      转发/评论要弹输入框、会露出微博界面，破坏 Word 伪装，所以只做点赞。
-     点赞只由用户点击触发；脚本自己绝不自动点赞，不碰账号状态。 */
+     点赞只由用户点击触发；脚本自己绝不自动点赞，不碰账号状态。
+
+     真机上「赞」经常是纯图标按钮（没有文字、action-type 也不一定有），
+     所以这里分四层兜底：属性 → class/title/aria → SVG 图标精灵 → 文字。
+     认不出来就不给入口（buildLike 返回 null），绝不按位置猜——
+     猜错了点到转发会弹输入框，直接把 Word 伪装搞穿。 */
   const LIKE_SEL = [
     '[action-type="feed_list_like"]',
-    '[action-type*="feed_list_like"]',
-    '[data-action="like"]',
+    '[action-type*="feed_list_like" i]',
+    '[action-type*="attitude" i]',
+    '[action-type*="like" i]',
+    '[data-action*="like" i]',
     '[class*="woo-like"]',
-    '[class*="toolbar_like"]'
+    '[class*="toolbar_like"]',
+    '[class*="like" i]',
+    '[title*="赞"]',
+    '[aria-label*="赞"]'
   ];
 
+  /* 微博的图标是 SVG 精灵：<use xlink:href="#woo_svg_like"> 之类 */
+  const LIKE_ICON = /like|zan|thumb|attitude|praise|dianzan/i;
+  /* 「已赞」状态的各种写法 */
+  const LIKED_RE = /liked|like-active|like_actived|is-liked|like-actived|actived/i;
+
+  function climbClickable(n, stop) {
+    let p = n,
+      d = 0;
+    while (p && p !== stop && p.nodeType === 1 && d < 5) {
+      if (p.tagName === "A" || p.tagName === "BUTTON" || p.getAttribute("role") === "button") return p;
+      p = p.parentElement;
+      d++;
+    }
+    return n;
+  }
+
   function likeNodeOf(card) {
+    if (!card) return null;
+
+    /* ① 属性 / class / title / aria-label */
     for (let i = 0; i < LIKE_SEL.length; i++) {
       let hit = null;
       try {
         card.querySelectorAll(LIKE_SEL[i]).forEach((n) => {
-          if (!hit) hit = n;
+          if (hit) return;
+          /* 关注按钮的 class 里也常带词根，别把关注当点赞 */
+          if (typeof hardFollowControl === "function" && hardFollowControl(n)) return;
+          hit = n;
         });
       } catch (e) {}
-      if (hit) return hit;
+      if (hit) return climbClickable(hit, card) || hit;
     }
-    /* 兜底：工具栏里文字以「赞」开头的最后一项（微博工具栏最右就是赞） */
+
     const tb = q(card, S.toolbar);
     if (!tb) return null;
+
+    /* ② SVG 图标精灵：工具栏里任何引用名含 like/zan/赞 的 <use> */
+    let icon = null;
+    try {
+      tb.querySelectorAll("use").forEach((u) => {
+        if (icon) return;
+        const ref = String(u.getAttribute("xlink:href") || u.getAttribute("href") || "");
+        if (LIKE_ICON.test(ref)) icon = u;
+      });
+    } catch (e) {}
+    if (icon) return climbClickable(icon, tb) || icon;
+
+    /* ③ 图标节点常见的其它写法：<i class="woo-like-icon"> / <svg class="...like..."> */
+    let ico2 = null;
+    try {
+      tb.querySelectorAll("svg,i,em,ins").forEach((n) => {
+        if (ico2) return;
+        const sig = String(n.className || "") + " " + String(n.getAttribute("data-name") || "");
+        if (LIKE_ICON.test(sig)) ico2 = n;
+      });
+    } catch (e) {}
+    if (ico2) return climbClickable(ico2, tb) || ico2;
+
+    /* ④ 文字兜底：叶子节点文字恰为「赞 / 已赞 / 点赞」 */
     let leaf = null;
-    tb.querySelectorAll("a,button,span,div,li").forEach((n) => {
-      if (leaf) return;
-      if (n.querySelector("a,button,span,div,li")) return;
-      if (!/^赞/.test((n.textContent || "").trim())) return;
-      leaf = n;
-    });
-    if (!leaf) return null;
-    /* 真正触发微博点赞的通常是外面那层 a/button，往上找一层 */
-    let p = leaf,
-      d = 0;
-    while (p && p !== tb && d < 4) {
-      if (p.tagName === "A" || p.tagName === "BUTTON") return p;
-      p = p.parentElement;
-      d++;
-    }
-    return leaf;
+    try {
+      tb.querySelectorAll("a,button,span,div,li").forEach((n) => {
+        if (leaf) return;
+        if (n.querySelector("a,button,span,div,li")) return;
+        const t = (n.textContent || "").trim();
+        if (!/^(赞|已赞|点赞)$/.test(t)) return;
+        leaf = n;
+      });
+    } catch (e) {}
+    if (leaf) return climbClickable(leaf, tb) || leaf;
+
+    return null;
   }
 
   function likeStateOf(node) {
     let p = node,
       d = 0;
-    while (p && p.nodeType === 1 && d < 3) {
+    while (p && p.nodeType === 1 && d < 4) {
       const cls = String(p.className || "");
-      const at = String(p.getAttribute("action-type") || "");
-      if (/liked|like-active|like_actived|is-liked/i.test(cls) || /liked/i.test(at)) return true;
+      const at = String(p.getAttribute("action-type") || "") + " " + String(p.getAttribute("data-action") || "");
+      const aria = String(p.getAttribute("aria-pressed") || "") + " " + String(p.getAttribute("aria-label") || "");
+      const title = String(p.getAttribute("title") || "");
+      if (LIKED_RE.test(cls) || /liked/i.test(at)) return true;
+      if (aria.indexOf("true") >= 0 || /已赞/.test(aria) || /已赞/.test(title)) return true;
       p = p.parentElement;
       d++;
+    }
+    /* 有的皮肤把状态挂在子图标上：<use xlink:href="#..._liked"> */
+    let use = null;
+    try {
+      use = node && node.querySelector ? node.querySelector("use") : null;
+    } catch (e) {}
+    if (use) {
+      const ref = String(use.getAttribute("xlink:href") || use.getAttribute("href") || "");
+      if (/liked|actived/i.test(ref)) return true;
     }
     return false;
   }
@@ -805,19 +941,25 @@
       ev.preventDefault();
       ev.stopPropagation();
       const n = likeNodeOf(card);
-      if (!n) return;
+      if (!n) {
+        a.remove(); /* 按钮消失（删了/改版），入口也别留着 */
+        return;
+      }
       if (likeStateOf(n)) {
         paintLike(a, n);
         return;
       }
-      try {
-        n.click();
-      } catch (e) {}
+      a.classList.add("busy");
+      /* 源页面整体被 visibility/opacity 隐去，直接 click 有时命不中：
+         临时把这条卡片的可交互性还回去（仍然是 opacity:0，看不见），
+         点完再收回——这样事件才像真人点击一样落到微博自己的处理器上。 */
+      withTouchable(card, () => fireClick(n));
       /* 点完从源页面读回真实状态，不自己骗自己 */
-      [180, 600, 1300].forEach((ms) =>
+      [200, 600, 1200, 2000].forEach((ms) =>
         setTimeout(() => {
           const n2 = likeNodeOf(card);
           if (n2) paintLike(a, n2);
+          a.classList.remove("busy");
         }, ms)
       );
     });
@@ -892,6 +1034,78 @@
   function isExpandLabel(t) {
     return !!t && EXPAND_SET.test(t);
   }
+  /* 源页面整体是 visibility:hidden + opacity:0 + pointer-events:none。
+     dispatchEvent 本身不受影响，可微博不少处理器会自己做命中判断
+     （elementFromPoint / 检查元素可见性），一旦发现点在"不可交互"的元素上
+     就直接 return——这就是"点了没反应"。
+     这里在点击那一瞬间把该卡片的可交互性还回去：仍然 opacity:0（肉眼看不见），
+     但 visibility / pointer-events 恢复，同时让我们的文档层暂时不接收指针。
+     320ms 后原样收回。 */
+  function withTouchable(card, fn) {
+    const shell = document.getElementById("wbw-shell");
+    let root = card;
+    try {
+      root = (card && card.closest && card.closest("[data-wbw-src]")) || card;
+    } catch (e) {}
+    try {
+      if (root && root.classList) root.classList.add("wbw-touch");
+    } catch (e) {}
+    try {
+      if (shell) shell.classList.add("wbw-pass");
+    } catch (e) {}
+    let out = null;
+    try {
+      out = fn();
+    } catch (e) {}
+    setTimeout(() => {
+      try {
+        if (root && root.classList) root.classList.remove("wbw-touch");
+      } catch (e) {}
+      try {
+        if (shell) shell.classList.remove("wbw-pass");
+      } catch (e) {}
+    }, 320);
+    return out;
+  }
+
+  /* 真机点击：微博不少控件的监听挂在 mousedown / pointerdown 上，
+     也有依赖事件坐标做命中的。单纯 element.click() 只有 click 一步，
+     经常"看着点到了，页面没动"。这里按真人手势补全事件序列。 */
+  function fireClick(n) {
+    if (!n || n.nodeType !== 1) return false;
+    let r = { left: 0, top: 0, width: 0, height: 0 };
+    try {
+      r = n.getBoundingClientRect();
+    } catch (e) {}
+    const cx = Math.round((r.left || 0) + (r.width || 0) / 2);
+    const cy = Math.round((r.top || 0) + (r.height || 0) / 2);
+    const base = {
+      bubbles: true,
+      cancelable: true,
+      view: window,
+      clientX: cx,
+      clientY: cy,
+      screenX: cx,
+      screenY: cy,
+      button: 0,
+      buttons: 1
+    };
+    let ok = false;
+    try {
+      n.dispatchEvent(new MouseEvent("mousedown", base));
+      n.dispatchEvent(new MouseEvent("mouseup", base));
+      n.dispatchEvent(new MouseEvent("click", base));
+      ok = true;
+    } catch (e) {}
+    if (!ok) {
+      try {
+        n.click();
+        ok = true;
+      } catch (e) {}
+    }
+    return ok;
+  }
+
   function expandTargets(card) {
     const all = [];
     try {
@@ -899,6 +1113,10 @@
         if (!isExpandLabel(expandLabelOf(n))) return;
         /* 展开控件本身绝不会是关注按钮；真点之前再过一遍硬特征 */
         if (typeof hardFollowControl === "function" && hardFollowControl(n)) return;
+        /* 真机有的"展开全文"是正文页的链接（href=/status/xxx），点了会跳走。
+           只有 JS 语义的入口才点。 */
+        const href = String(n.getAttribute("href") || "").trim();
+        if (href && href.charAt(0) !== "#" && !/^javascript:/i.test(href)) return;
         all.push(n);
       });
     } catch (e) {}
@@ -930,10 +1148,17 @@
      光写“全文”“展开”的可能是别的功能，留着入口让用户自己点。 */
   const HARD_EXPAND = /^(展开全文|查看全文|显示全文|点击展开|点此展开)$/;
 
-  function looksTruncated(card) {
+  /* 正文是不是真的被截断了。
+     关键：必须按"抽出来的正文"判断，不能按 textContent 判断——
+     真机正文节点末尾常跟着一个 <a>展开全文…</a>，textContent 结尾
+     变成"展开全文"，永远不可能以省略号结尾，于是入口一直不出现，
+     用户看到的就是"展开全文点不了"。 */
+  function bodyTailTruncated(card) {
     const n = textNodeOf(card);
-    const t = n ? String(n.textContent || "").replace(/\s+$/, "") : "";
-    return /(…|\.\.\.|⋯)\s*$/.test(t);
+    if (!n) return false;
+    const t = String(bodyTextOf(n) || "").trim();
+    if (!t) return false;
+    return /(…|⋯|\.{3,})\s*$/.test(t.slice(-30));
   }
 
   /* 自动替用户点一次“展开全文”（源页面只是隐去，仍可点击）。
@@ -942,7 +1167,7 @@
     const node = expandNodeOf(card);
     if (!node) return false;
     /* 不是明确的“展开全文”，正文结尾也没有省略号：不自动点 */
-    if (!HARD_EXPAND.test(normText(node.textContent)) && !looksTruncated(card)) return false;
+    if (!HARD_EXPAND.test(expandLabelOf(node) || "") && !bodyTailTruncated(card)) return false;
 
     const el2 = textNodeOf(card);
     const len = normText(el2 ? el2.textContent : "").length;
@@ -951,18 +1176,19 @@
     if (card.__wbwExpOk) return false;
 
     const tries = card.__wbwExpN || 0;
-    if (tries >= 3) return false;
+    if (tries >= 4) return false;
     const now = Date.now();
-    if (card.__wbwExpAt && now - card.__wbwExpAt < 900) return false;
+    if (card.__wbwExpAt && now - card.__wbwExpAt < 1100) return false;
     card.__wbwExpN = tries + 1;
     card.__wbwExpAt = now;
-    try {
-      node.click();
-    } catch (e) {}
+    withTouchable(card, () => fireClick(node));
     return true;
   }
 
-  /* 文档里的「展开全文」：自动点不掉时留给用户自己点 */
+  /* 文档里的「展开全文」：自动点不掉时留给用户自己点。
+     只要卡片上还挂着展开入口就给入口——不再拿"结尾是不是省略号"当门槛，
+     门槛太严的结果就是该给的时候不给，用户根本无处可点。
+     点了没变化也会明确回一句「已显示全部内容」，不会静默无反应。 */
   function syncMore(sec, card) {
     const old = sec.querySelector(".wbw-more");
     const need = !card.__wbwExpOk && !!expandNodeOf(card);
@@ -980,124 +1206,87 @@
       card.__wbwExpAt = 0;
       card.__wbwExpOk = 0;
       card.__wbwExpBase = null;
+      const node0 = textNodeOf(card);
+      const before = normText(node0 ? node0.textContent : "").length;
+      link.textContent = "［展开中…］";
       /* 真机上展开入口常是 <a><span>展开全文</span></a>，事件可能绑在任一层。
-         把去重后的候选都点一遍，避免只点父/只点子而没触发。 */
+         把去重后的候选都点一遍，并带上"临时可交互"，避免只点父/只点子而没触发。 */
       const targets = expandTargets(card);
-      targets.forEach((n) => {
-        try {
-          n.click();
-        } catch (e) {}
+      withTouchable(card, () => {
+        targets.forEach((n) => fireClick(n));
       });
-      /* 微博展开全文可能是异步补入正文，多给几次重绘机会 */
-      [120, 350, 800, 1500, 2600].forEach((ms) => setTimeout(render, ms));
+      /* 微博展开全文是异步补入正文，给足重绘与等待时间 */
+      [120, 350, 800, 1500, 2600, 4200].forEach((ms) => setTimeout(render, ms));
+      /* 6 秒后还没变长，就别让用户继续白点：明确告诉他已经显示全部内容 */
+      setTimeout(() => {
+        const n2 = textNodeOf(card);
+        const after = normText(n2 ? n2.textContent : "").length;
+        const m = sec.querySelector(".wbw-more");
+        if (!m) return;
+        if (after > before + 20) return;
+        m.textContent = "［已显示全部内容］";
+        m.classList.add("done");
+        card.__wbwExpOk = 1;
+      }, 6000);
     });
     const meta = sec.querySelector(".wbw-meta");
     if (meta) sec.insertBefore(link, meta);
     else sec.appendChild(link);
   }
 
-  /* 用户 id：微博卡片上至少有三处来源
+  /* ---------------- 指纹 ----------------
+     用户 id：卡片上至少有三处来源
      - 作者链接的 usercard="id=1234567890"
-     - 作者链接 href="/u/1234567890"（或 //weibo.com/u/1234567890）
-     - 卡片头部容器上的 data-uid / uid
-     昵称会改，数字 uid 不会，所以题注两个都留。 */
-  const UID_RE = [
-    /(?:^|[?&;,\s])id[=:]\s*(\d{4,})/i,
-    /\/(?:u|profile)\/(\d{4,})/,
-    /^\s*(\d{5,})\s*$/
-  ];
-
-  function uidFrom(v) {
-    if (!v) return "";
-    const s = String(v);
-    for (let i = 0; i < UID_RE.length; i++) {
-      const m = UID_RE[i].exec(s);
-      if (m && m[1]) return m[1];
+     - 作者主页链接 href="/u/1234567890"（或 /1234567890）
+     - 昵称节点上的 nick-name 属性
+     都拿不到就留空，题注退回昵称，绝不编一个 UID。 */
+  function uidOf(card) {
+    const cands = [];
+    try {
+      card
+        .querySelectorAll('a[usercard],[nick-name],a[href*="/u/"],[class*="head-info"] a')
+        .forEach((n) => {
+          cands.push(String(n.getAttribute("usercard") || ""));
+          cands.push(String(n.getAttribute("href") || ""));
+          cands.push(String(n.getAttribute("nick-name") || ""));
+          cands.push(String(n.getAttribute("uid") || ""));
+        });
+    } catch (e) {}
+    for (let i = 0; i < cands.length; i++) {
+      const m = cands[i].match(/(?:id=)?(\d{5,})/);
+      if (m) return m[1];
     }
     return "";
   }
 
-  function uidOf(card, aEl) {
-    const probes = [];
-    const push = (n) => {
-      if (!n || !n.getAttribute) return;
-      probes.push(
-        n.getAttribute("usercard"),
-        n.getAttribute("data-uid"),
-        n.getAttribute("uid"),
-        n.getAttribute("data-user-id"),
-        n.getAttribute("href")
-      );
-    };
-    push(aEl);
-    /* 作者往上三层：uid 常挂在头像卡 / head-info 那一层，
-       而不是昵称那个 <a> 上 */
-    if (aEl) {
-      let p = aEl.parentElement,
-        d = 0;
-      while (p && p !== card && d < 3) {
-        const u = uidFrom(
-          p.getAttribute && (p.getAttribute("usercard") || p.getAttribute("data-uid") || p.getAttribute("uid"))
-        );
-        if (u) return u;
-        try {
-          const inner = p.querySelector && p.querySelector("a[href*='/u/'],a[usercard],a[href*='/profile/']");
-          if (inner) {
-            const v = uidFrom(inner.getAttribute("usercard") || inner.getAttribute("href"));
-            if (v) return v;
-          }
-        } catch (e) {}
-        p = p.parentElement;
-        d++;
-      }
-    }
-    for (let i = 0; i < probes.length; i++) {
-      const u = uidFrom(probes[i]);
-      if (u) return u;
-    }
-    return "";
-  }
-
-  /* 去重指纹：作者 + 正文前 60 字（分桶用）。
-     展开全文只是在末尾追加，前 60 字不变，所以这个键在“折叠→展开”前后稳定；
-     是否真的同一篇，还要同一桶里再比正文（见 samePost）。 */
+  /* 一条微博的指纹：作者 + 正文前 60 字做桶键，正文整体做同一篇的判据。
+     只比归一化后的长度和内容，不比原文格式，"折叠 → 展开"仍认得出是同一条。 */
   function fingerprint(card) {
-    const aEl = q(card, S.author);
-    const tEl = q(card, S.time);
     const bodyEl = textNodeOf(card);
-    if (!aEl && !bodyEl) return null;
-
-    let author = aEl ? (aEl.getAttribute("nick-name") || aEl.textContent || "").trim() : "";
-    author = author.replace(/\s+/g, " ").slice(0, 24);
-
-    let time = tEl ? (tEl.textContent || "").trim() : "";
-    if (time) {
-      time = time.split("来自")[0].replace(/[·|]/g, " ").replace(/\s+/g, " ").trim();
-      if (time.length > 22) time = time.slice(0, 22);
-    }
-
     const norm = normText(bodyEl ? bodyEl.textContent : "");
-    const media = card.querySelector("img,video");
-    if (!norm && !media) return null;
+    if (!norm) return null;
 
-    let tail = norm.slice(0, 60);
-    if (!tail) {
-      const src = media
-        ? media.currentSrc ||
-          media.getAttribute("src") ||
-          media.getAttribute("data-src") ||
-          media.getAttribute("poster") ||
-          "media"
-        : "media";
-      tail = "#" + src;
+    const aEl = q(card, S.author);
+    let author = "";
+    if (aEl) {
+      author = String(aEl.getAttribute("nick-name") || "").trim() || (aEl.textContent || "").trim();
+      author = author.replace(/\s+/g, " ").slice(0, 24);
     }
+
+    const tEl = q(card, S.time);
+    /* 「12-09 11:05 来自 微博网页版」只取前半段：来源里的品牌名
+       不能留在纸面上，否则整篇 Word 里会冒出「微博」两个字。 */
+    let time = tEl ? (tEl.textContent || "").trim() : "";
+    time = time.split(/来自|from/i)[0].replace(/\s+/g, " ").trim().slice(0, 24);
+
+    const uid = uidOf(card);
     return {
-      key: (author || "?") + "\u0001" + tail,
-      author,
-      uid: uidOf(card, aEl),
-      time,
+      key: (author || uid || "?") + "|" + norm.slice(0, 60),
       norm,
       len: norm.length,
+      author,
+      uid,
+      time,
       bodyEl
     };
   }
@@ -2556,6 +2745,87 @@
     return lines.join("\n");
   }
 
+  /* 诊断：单条微博的真实结构。间距 / 展开全文 / 点赞这三类问题
+     全都在"卡片内部结构"上，tab 诊断帮不上忙，所以单独 dump 一条。
+     拿它就能精准定位：正文节点是哪个、展开入口长什么样、工具栏里
+     点赞按钮到底带什么属性。 */
+  function diagnoseCard() {
+    const lines = [];
+    let cards = [];
+    try {
+      cards = document.querySelectorAll(CARD_SEL);
+    } catch (e) {}
+    lines.push("卡片数: " + cards.length);
+    const card = cards[0];
+    if (!card) return lines.join("\n");
+    lines.push("首条: <" + card.tagName + "> class=" + String(card.className || "").slice(0, 70));
+
+    for (let i = 0; i < S.text.length; i++) {
+      let found = [];
+      try {
+        card.querySelectorAll(S.text[i]).forEach((n) => found.push(n));
+      } catch (e) {}
+      found.slice(0, 2).forEach((n, k) => {
+        lines.push(
+          "正文候选[" + S.text[i] + "#" + k + "] len=" + normText(n.textContent).length +
+            " tail=[" + String(n.textContent || "").replace(/\s+/g, " ").slice(-24) + "]"
+        );
+      });
+    }
+
+    let ex = [];
+    try {
+      ex = expandTargets(card);
+    } catch (e) {}
+    lines.push("展开候选: " + ex.length + "  正文仍以省略号结尾: " + (bodyTailTruncated(card) ? "是" : "否"));
+    ex.slice(0, 6).forEach((n) => {
+      lines.push(
+        "  <" + n.tagName + "> class=" + String(n.className || "").slice(0, 44) +
+          " at=" + (n.getAttribute("action-type") || "") +
+          " href=" + (n.getAttribute("href") || "") +
+          " text=[" + String(n.textContent || "").trim().slice(0, 16) + "]"
+      );
+    });
+
+    let tb = null;
+    try {
+      tb = q(card, S.toolbar);
+    } catch (e) {}
+    lines.push("工具栏: " + (tb ? "<" + tb.tagName + "> class=" + String(tb.className || "").slice(0, 60) : "未命中"));
+    if (tb) {
+      let items = [];
+      try {
+        items = tb.querySelectorAll("a,button,span,div,li");
+      } catch (e) {}
+      lines.push("工具栏节点数: " + items.length);
+      items.slice(0, 20).forEach((n) => {
+        lines.push(
+          "  <" + n.tagName + "> class=" + String(n.className || "").slice(0, 40) +
+            " at=" + (n.getAttribute("action-type") || "") +
+            " title=" + (n.getAttribute("title") || "") +
+            " aria=" + (n.getAttribute("aria-label") || "") +
+            " kids=" + (n.children ? n.children.length : 0) +
+            " text=[" + String(n.textContent || "").replace(/\s+/g, "").slice(0, 8) + "]"
+        );
+      });
+      let uses = [];
+      try {
+        tb.querySelectorAll("use").forEach((u) =>
+          uses.push(String(u.getAttribute("xlink:href") || u.getAttribute("href") || ""))
+        );
+      } catch (e) {}
+      lines.push("图标 use: " + (uses.slice(0, 14).join(" | ") || "无"));
+    }
+    lines.push("点赞节点: " + (likeNodeOf(card) ? "已识别" : "未识别"));
+
+    let bodyP = [];
+    try {
+      bodyP = document.querySelectorAll("#wbw-doc .wbw-body .wbw-p");
+    } catch (e) {}
+    lines.push("纸上段落数: " + bodyP.length + "（首条）");
+    return lines.join("\n");
+  }
+
   if (typeof chrome !== "undefined" && chrome.runtime && chrome.runtime.onMessage) {
     chrome.runtime.onMessage.addListener((msg, sender, respond) => {
       if (msg === "wbw-status") {
@@ -2568,6 +2838,8 @@
         respond({ ok: true });
       } else if (msg === "wbw-diagnose") {
         respond({ report: diagnoseFeedTabs() });
+      } else if (msg === "wbw-diagnose-card") {
+        respond({ report: diagnoseCard() });
       }
       return true;
     });
