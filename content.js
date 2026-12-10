@@ -90,7 +90,11 @@
      这类别的分组也算进「关注」）。 */
   const FEEDS = [
     { key: "follow", label: "关注", re: /^(全部关注|关注|关注流|我的关注)$/ },
-    { key: "recommend", label: "推荐", re: /^(推荐|推荐流|发现|热门|热门微博)$/ },
+    /* 手机端有「推荐」，但 PC 网页版分组栏没有这一项。真机诊断确认它的
+       对应位置是「特别关注」(<a href="/mygroups?gid=...">)，所以菜单第二项
+       显示为「特别关注」，正则同时收「特别关注」和旧别名「推荐/发现」，
+       前者打真机、后者兼容旧测试用的 mock 源页。 */
+    { key: "recommend", label: "特别关注", re: /^(特别关注|特别关注流|推荐|推荐流|发现|热门|热门微博)$/ },
     { key: "latest", label: "最新", re: /^(最新微博|最新|实时微博|实时|最新动态)$/ },
     { key: "friend", label: "好友圈", re: /^(好友圈|好友|密友圈)$/ }
   ];
@@ -247,7 +251,7 @@
     '<div class="wbw-tab">帮助</div>' +
     '<span class="wbw-tabsep"></span>' +
     '<div class="wbw-feedtab" data-feed="follow">关注</div>' +
-    '<div class="wbw-feedtab" data-feed="recommend">推荐</div>' +
+    '<div class="wbw-feedtab" data-feed="recommend">特别关注</div>' +
     '<div class="wbw-feedtab" data-feed="latest">最新</div>' +
     '<div class="wbw-feedtab" data-feed="friend">好友圈</div>' +
     '<div class="wbw-tabs-right">' +
@@ -2329,7 +2333,7 @@
      dump 出来，用来定位"关注/推荐切不动"这类真机专属问题，不再靠猜。 */
   function diagnoseFeedTabs() {
     const lines = [];
-    const words = ["关注", "推荐", "最新", "好友圈"];
+    const words = ["关注", "推荐", "特别关注", "悄悄关注", "最新", "好友圈"];
     let roots = [];
     try {
       roots = srcRoots();
