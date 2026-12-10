@@ -2553,7 +2553,17 @@
     }
     if (p === lastPath) return;
     lastPath = p;
-    if (!canHostPage() && state.on) setOn(false, false);
+    if (!canHostPage()) {
+      /* 进了超话 / 详情 / 搜索这类页面：收起视图，把页面还给微博。
+         记下是"因路径而收"，等回到信息流再自动开回来。 */
+      if (state.on) {
+        state.parkedByPath = true;
+        setOn(false, false);
+      }
+    } else if (state.parkedByPath) {
+      state.parkedByPath = false;
+      setOn(true, false);
+    }
   }
 
   function boot() {

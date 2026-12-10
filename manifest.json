@@ -3,7 +3,9 @@
   "name": "Weibo Document View",
   "version": "1.9.11",
   "description": "把微博网页版重排成一份本机 Word 文档：原页面整体隐去，正文重新渲染，图片视频一律折叠成附件。",
-  "permissions": ["storage"],
+  "permissions": [
+    "storage"
+  ],
   "action": {
     "default_title": "文档视图",
     "default_popup": "popup/popup.html"
@@ -12,11 +14,30 @@
     {
       "matches": [
         "https://weibo.com/*",
-        "https://www.weibo.com/*",
-        "https://s.weibo.com/*"
+        "https://www.weibo.com/*"
       ],
-      "css": ["prehide.css"],
-      "run_at": "document_start"
+      "css": [
+        "prehide.css"
+      ],
+      "run_at": "document_start",
+      "exclude_matches": [
+        "https://weibo.com/p/*",
+        "https://weibo.com/status/*",
+        "https://weibo.com/n/*",
+        "https://weibo.com/tv/*",
+        "https://weibo.com/signup*",
+        "https://weibo.com/login*",
+        "https://weibo.com/setting*",
+        "https://weibo.com/messages/*",
+        "https://www.weibo.com/p/*",
+        "https://www.weibo.com/status/*",
+        "https://www.weibo.com/n/*",
+        "https://www.weibo.com/tv/*",
+        "https://www.weibo.com/signup*",
+        "https://www.weibo.com/login*",
+        "https://www.weibo.com/setting*",
+        "https://www.weibo.com/messages/*"
+      ]
     },
     {
       "matches": [
@@ -24,8 +45,12 @@
         "https://www.weibo.com/*",
         "https://s.weibo.com/*"
       ],
-      "css": ["content.css"],
-      "js": ["content.js"],
+      "css": [
+        "content.css"
+      ],
+      "js": [
+        "content.js"
+      ],
       "run_at": "document_idle"
     }
   ]
