@@ -1849,15 +1849,21 @@
       state.blocked++;
       return null;
     }
-    if (clickedTabs && clickedTabs.has(node)) return node;
-    if (clickedTabs) clickedTabs.add(node);
+    /* 一个分组动作只触发一次 click。旧代码连续点击外层节点和内部链接，
+       可能让微博重复执行路由切换，造成切过去又切回。 */
+    const inner = node.querySelector && node.querySelector('a[href], [role="tab"]');
+    const target = inner && inner !== node && !looksLikeFollowButton(inner) ? inner : node;
+    if (!safeFeedTarget(target, key)) {
+      state.blocked++;
+      return null;
+    }
+    if (clickedTabs && clickedTabs.has(target)) return target;
+    if (clickedTabs) clickedTabs.add(target);
 
     autoClicking = true;
-    pendingTab = node;
+    pendingTab = target;
     try {
-      node.click();
-      const inner = node.querySelector && node.querySelector("a");
-      if (inner && inner !== node && !looksLikeFollowButton(inner)) inner.click();
+      target.click();
     } catch (e) {} finally {
       setTimeout(() => {
         autoClicking = false;
@@ -1946,6 +1952,8 @@
       if (round === 5 || round === 8) {
         tabMap = null;
         tabMapAt = 0;
+        /* 明确重试时重置本轮点击记录；每次点击仍会重新执行 safeFeedTarget 校验。 */
+        clickedTabs = new WeakSet();
         const again = clickFeedTab(key, 0);
         if (!again) {
           giveUp();
