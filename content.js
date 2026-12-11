@@ -54,12 +54,33 @@
     epoch: 1
   };
 
-  /* 内容指纹 → 同一前缀下的若干 section。
-     微博经常把同一条微博挂两份 DOM（推荐流的“二次曝光”、
-     虚拟列表的复用缓冲），逐节点排版就会在纸面上出现两遍。
-     这里按「作者 + 正文前 60 字」分桶，再逐条比正文：
-     正文相同、或一条是另一条的前缀（截断 vs 全文），才算同一条。 */
+  /* 内容指纹 → 同一篇微博的若干 section。
+     微博经常把同一条微博挂两份 DOM（推荐流的“二次曝光”、虚拟列表的复用缓冲），
+     逐节点排版就会在纸面上出现两遍。
+
+     身份认三样，越靠前越硬：
+       1. mblogid —— 同一条微博无论挂在几处，id 都一样，最可靠；
+       2. 正文去掉行尾省略号后完全相同；
+       3. 正文互为前缀（折叠版 vs 接口全文）。
+
+     **绝不能把作者拼进桶的 key**：同一条微博的两份 DOM 里，昵称可能一份抓得到、
+     一份抓不到（一份是「@昵称」、另一份只剩 UID），拼进 key 就会落进两个桶、
+     永远比不到一起 —— 这是纸面重复最隐蔽的来源。 */
   const secBuckets = new Map();
+  const SEC_INDEX = []; /* 已排出的 section，桶查不到时顺序兜底 */
+
+  /* 去掉行尾省略号后的正文，用于比对。
+     微博折叠正文的结尾就是「...」/「…」，它会让“截断版是全文的前缀”
+     这条判据永远不成立（前缀里多出三个点），于是同一条被排两遍。 */
+  function canonical(s) {
+    return String(s == null ? "" : s).replace(/[.．。…⋯·\s]+$/, "");
+  }
+
+  /* 分桶 key：有 mblogid 就用 id，没有才退回正文前缀 */
+  function identOf(fp) {
+    if (fp.mid) return "m:" + fp.mid;
+    return "t:" + canonical(fp.norm).slice(0, 60);
+  }
 
   function bucketOf(key) {
     let arr = secBuckets.get(key);
@@ -72,11 +93,75 @@
 
   /* 两条正文是不是同一篇：全等，或者互为前缀（折叠/展开） */
   function samePost(a, b) {
-    if (!a || !b) return a === b;
-    if (a === b) return true;
-    const short = a.length < b.length ? a : b;
-    const long = a.length < b.length ? b : a;
-    return short.length >= 12 && long.indexOf(short) === 0;
+    return sameCanon(canonical(a), canonical(b));
+  }
+
+  /* 已经去掉行尾省略号的两段正文，是不是同一篇。
+     三层判据，从硬到软：
+       1. 全等；
+       2. 一条是另一条的前缀（折叠版 vs 全文）；
+       3. 片段重合度 ≥ 85% —— 两份 DOM 的正文常只差几个字（一边表情转成了
+          「[哈哈]」、另一边是纯文字，或一边多一个徽章字），字面不同但就是同一条。
+     正文真的一模一样的两条不同微博有 mblogid 挡着，不会被并错
+     （见 scanSamePost / dedupeFlow 里的 mid 判据）。 */
+  const GRAM_MEMO = new Map(); /* 正文 → 3 字片段集合，反复比对时不必重算 */
+  function gramsOf(s) {
+    let set = GRAM_MEMO.get(s);
+    if (set) return set;
+    set = new Set();
+    for (let i = 0; i + 3 <= s.length; i++) set.add(s.substr(i, 3));
+    if (GRAM_MEMO.size > 600) GRAM_MEMO.clear();
+    GRAM_MEMO.set(s, set);
+    return set;
+  }
+
+  function sameCanon(x, y) {
+    if (!x || !y) return x === y;
+    if (x === y) return true;
+    const short = x.length < y.length ? x : y;
+    const long = x.length < y.length ? y : x;
+    if (short.length >= 12 && long.indexOf(short) === 0) return true;
+    if (short.length < 24) return false;
+    if (short.length / long.length < 0.6) return false;
+    const A = gramsOf(short);
+    const B = gramsOf(long);
+    if (!A.size) return false;
+    let inter = 0;
+    A.forEach((g) => {
+      if (B.has(g)) inter++;
+    });
+    return inter / A.size >= 0.85;
+  }
+
+  /* 把一个 section 挂到（新的）身份桶下。
+     这轮才拿到 mblogid 或接口全文时，身份会从「正文前缀」变成「id」，
+     旧的桶要撤掉，否则下一次查新 key 查不到，同一条又会被排一遍。 */
+  function fileSection(sec, key) {
+    if (!sec || !key) return;
+    const old = sec.__wbwSig;
+    if (old && old !== key) {
+      const arr = secBuckets.get(old);
+      if (arr) {
+        const i = arr.indexOf(sec);
+        if (i >= 0) arr.splice(i, 1);
+      }
+    }
+    const list = bucketOf(key);
+    if (list.indexOf(sec) < 0) list.push(sec);
+    sec.__wbwSig = key;
+  }
+
+  /* 桶里没查到时的兜底：按 mblogid / 正文顺序扫一遍已排出的 section */
+  function scanSamePost(fp) {
+    for (let i = 0; i < SEC_INDEX.length; i++) {
+      const s = SEC_INDEX[i];
+      if (!s || !s.isConnected) continue;
+      if (fp.mid && s.__wbwMid && s.__wbwMid === fp.mid) return s;
+      /* 两边都有 id 且不同 = 确实是两条不同的微博，正文再像也不能并 */
+      if (fp.mid && s.__wbwMid && s.__wbwMid !== fp.mid) continue;
+      if (samePost(s.__wbwNorm || "", fp.norm)) return s;
+    }
+    return null;
   }
 
   /* 微博首页的四个分组。key 要短，用于 data-feed。
@@ -1484,8 +1569,11 @@
     time = time.split(/来自|from/i)[0].replace(/\s+/g, " ").trim().slice(0, 24);
 
     const uid = (meta && meta.uid) || uidOf(card);
-    return {
-      key: (domAuthor || uid || "?") + "|" + norm.slice(0, 60),
+    /* 身份不掺作者：同一条微博的两份 DOM 里昵称可能只有一份抓得到，
+       掺进去就会分进两个桶、永远比不到一起（纸面重复的隐蔽来源）。 */
+    const fp = {
+      key: "",
+      mid: midOf(card),
       norm,
       len: norm.length,
       full,
@@ -1494,6 +1582,8 @@
       time,
       bodyEl
     };
+    fp.key = identOf(fp);
+    return fp;
   }
 
   /* 就地更新：展开全文之后正文变长，只换正文和附件，卡片顺序不动 */
@@ -1765,6 +1855,94 @@
   /* ============================================================
      4. 渲染
      ============================================================ */
+  /* 纸面最后一道保险：不管前面分桶因为什么原因漏判（节点被复用、id 晚到、
+     桶被清过、整批重排），这里按顺序把同一条微博只留一份。
+     位置保留最早那一份，内容保留最长的那一份（接口全文优先）。 */
+  function dedupeFlow() {
+    const flow = state.flow;
+    if (!flow) return 0;
+    const list = Array.prototype.slice.call(flow.querySelectorAll(".wbw-sec"));
+    if (list.length < 2) {
+      SEC_INDEX.length = 0;
+      list.forEach((s) => SEC_INDEX.push(s));
+      return 0;
+    }
+    const byMid = new Map();
+    /* 正文前 8 字 → 候选。真实的重复几乎都在开头这一段就一致，
+       用索引把 O(n²) 的全表比对降成"每轮只查同前缀的一小撮"；
+       双方 mblogid 不同一律跳过，绝不因为正文像就把两条并成一条。 */
+    const byHead = new Map();
+    const kept = [];
+    let removed = 0;
+    const headOf = (c) => String(c || "").slice(0, 8);
+    list.forEach((sec) => {
+      const mid = sec.__wbwMid || "";
+      const c = canonical(sec.__wbwNorm || "");
+      let twin = mid ? byMid.get(mid) : null;
+      if (!twin) {
+        const cand = byHead.get(headOf(c)) || [];
+        for (let i = 0; i < cand.length; i++) {
+          if (mid && cand[i].mid && cand[i].mid !== mid) continue;
+          if (sameCanon(cand[i].c, c)) {
+            twin = cand[i].sec;
+            break;
+          }
+        }
+      }
+      if (!twin) {
+        const rec = { sec: sec, mid: mid, c: c };
+        kept.push(sec);
+        if (mid) byMid.set(mid, sec);
+        const h = headOf(c);
+        const g = byHead.get(h);
+        if (g) g.push(rec);
+        else byHead.set(h, [rec]);
+        return;
+      }
+      /* 同一条：只留最早那一份，内容取更长的，位置不动 */
+      if ((sec.__wbwBodyLen || 0) > (twin.__wbwBodyLen || 0) + 4) {
+        const srcBody = sec.querySelector(".wbw-body");
+        const dstBody = twin.querySelector(".wbw-body");
+        if (srcBody && dstBody) dstBody.innerHTML = srcBody.innerHTML;
+        const srcFigs = sec.querySelector(".wbw-figs");
+        const oldFigs = twin.querySelector(".wbw-figs");
+        if (oldFigs) oldFigs.remove();
+        if (srcFigs) {
+          const body = twin.querySelector(".wbw-body");
+          twin.insertBefore(srcFigs, body ? body.nextSibling : null);
+        }
+        const srcMore = sec.querySelector(".wbw-more");
+        if (srcMore && !twin.querySelector(".wbw-more")) twin.appendChild(srcMore);
+        twin.__wbwNorm = sec.__wbwNorm || twin.__wbwNorm;
+        twin.__wbwBodyLen = sec.__wbwBodyLen || twin.__wbwBodyLen;
+        twin.__wbwCard = sec.__wbwCard || twin.__wbwCard;
+        if (mid) {
+          twin.__wbwMid = mid;
+          byMid.set(mid, twin);
+        }
+      }
+      try {
+        sec.remove();
+      } catch (e) {}
+      removed++;
+    });
+    SEC_INDEX.length = 0;
+    kept.forEach((s) => SEC_INDEX.push(s));
+    if (!removed) return 0;
+    state.dups += removed;
+    /* 删的是整条，增量减法会算错，这里重算计数与字数 */
+    state.count = kept.length;
+    state.words = 0;
+    state.figs = 0;
+    kept.forEach((s) => {
+      s.__wbwLen = normText(s.textContent).length;
+      state.words += s.__wbwLen;
+    });
+    state.figs = flow.querySelectorAll(".wbw-fig").length;
+    updateWordCount();
+    return removed;
+  }
+
   function render() {
     const doc = ensureDoc();
     const flow = state.flow;
@@ -1833,18 +2011,27 @@
           }
         }
       }
+      /* 微博的虚拟列表会复用同一个 DOM 节点装不同微博。节点被复用后
+         __wbwSig 还留着上一条的身份，照旧认领就会把别人的正文改到这条上。
+         id 对不上就当没认领过，重新按内容找位置。 */
+      if (owner && owner.__wbwMid && fp.mid && owner.__wbwMid !== fp.mid) owner = null;
       if (owner) {
         /* 同一张卡片：内容可能刚被补长，就地更新正文，不重复插入 */
         if (fp.len > (owner.__wbwBodyLen || 0) + 4) refreshSection(owner, card, fp);
+        owner.__wbwSig = fp.key;
+        if (fp.mid) owner.__wbwMid = fp.mid;
+        fileSection(owner, fp.key);
         card.__wbwSec = state.epoch;
+        card.__wbwSig = fp.key;
         syncMore(owner, card);
         return;
       }
       if (card.__wbwSec === state.epoch) return;
 
-      /* 同一前缀下找“同一篇”的既有 section */
-      const arr = secBuckets.get(fp.key) || [];
+      /* 先查桶，再顺序扫全部已排 section：这轮才拿到 mblogid/接口全文时
+         桶的 key 会变，只查桶会把同一条当成新内容再排一遍。 */
       let dup = null;
+      const arr = secBuckets.get(fp.key) || [];
       for (let i = 0; i < arr.length; i++) {
         if (!arr[i].isConnected) continue;
         if (samePost(arr[i].__wbwNorm || "", fp.norm)) {
@@ -1852,14 +2039,19 @@
           break;
         }
       }
+      if (!dup) dup = scanSamePost(fp);
       if (dup) {
         /* 同一内容来自另一个 DOM 节点：纸面上已经在的那一篇说了算。
            若这一份被展开得更长，就让它接管正文，否则直接跳过。 */
         if (fp.len > (dup.__wbwBodyLen || 0) + 4) {
           dup.__wbwCard = card;
           refreshSection(dup, card, fp);
+          dup.__wbwNorm = fp.norm;
+          dup.__wbwBodyLen = fp.len;
           syncMore(dup, card);
         }
+        if (fp.mid) dup.__wbwMid = fp.mid;
+        fileSection(dup, fp.key);
         card.__wbwSec = state.epoch;
         card.__wbwSig = fp.key;
         state.dups++;
@@ -1873,9 +2065,11 @@
       sec.__wbwLen = normText(sec.textContent).length;
       sec.__wbwBodyLen = fp.len;
       sec.__wbwNorm = fp.norm;
+      sec.__wbwMid = fp.mid || "";
       card.__wbwSec = state.epoch;
       card.__wbwSig = fp.key;
       bucketOf(fp.key).push(sec);
+      SEC_INDEX.push(sec);
       flow.appendChild(sec);
       state.count++;
       /* 字数增量累加，不再每轮去读整篇 textContent */
@@ -1900,6 +2094,9 @@
     }
 
     flow.querySelectorAll(".wbw-empty,.wbw-loading").forEach((n) => n.remove());
+
+    /* 每轮收尾都过一遍去重：这是唯一不依赖任何标记、只看纸面实际内容的关卡 */
+    dedupeFlow();
 
     state.cards = cards;
     syncAccount();
