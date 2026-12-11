@@ -1495,22 +1495,22 @@
         if (!sec || !sec.isConnected) return;
         const card = sec.__wbwCard;
         if (!card) return;
-        const m = META.get(midOf(card) || "");
-        if (!m || !m.name) return;
         const head = sec.querySelector(".wbw-head");
         const at = head ? head.querySelector(".wbw-at") : null;
         if (!at) return;
-        const want = "@" + m.name;
+        const who = nameFor(card);
+        if (!who.name) return;
+        const want = "@" + who.name;
         if (String(at.textContent || "") !== want) at.textContent = want;
-        const dup = !!(m.uid && m.name.indexOf(m.uid) >= 0);
+        const dup = !!(who.uid && who.name.indexOf(who.uid) >= 0);
         let u = head.querySelector(".wbw-uid");
-        if (m.uid && !dup) {
+        if (who.uid && !dup) {
           if (!u) {
-            u = el("span", "wbw-uid", "UID " + m.uid);
+            u = el("span", "wbw-uid", "UID " + who.uid);
             if (at.nextSibling) head.insertBefore(u, at.nextSibling);
             else head.appendChild(u);
-          } else if (String(u.textContent || "") !== "UID " + m.uid) {
-            u.textContent = "UID " + m.uid;
+          } else if (String(u.textContent || "") !== "UID " + who.uid) {
+            u.textContent = "UID " + who.uid;
           }
         } else if (u) {
           u.remove();
@@ -1547,6 +1547,15 @@
     } catch (e) {}
     for (let i = 0; i < list.length; i++) {
       const v = clean(list[i].getAttribute("nick-name"));
+      if (ok(v)) return v.slice(0, 24);
+    }
+
+    /* ①b 昵称链接的 title / aria-label（新版节点常把真名只放在 title 上） */
+    try {
+      list = card.querySelectorAll('a[title][href*="/u/"],a[title][usercard],a[aria-label][href*="/u/"]');
+    } catch (e) {}
+    for (let i = 0; i < list.length; i++) {
+      const v = clean(list[i].getAttribute("title")) || clean(list[i].getAttribute("aria-label"));
       if (ok(v)) return v.slice(0, 24);
     }
 
@@ -1601,6 +1610,130 @@
 
   /* 一条微博的指纹：作者 + 正文前 60 字做桶键，正文整体做同一篇的判据。
      只比归一化后的长度和内容，不比原文格式，"折叠 → 展开"仍认得出是同一条。 */
+  /* ---------------- 昵称兜底：按 uid 查主页 ----------------
+     有些卡片拿不到 mblogid（超话聚合、被删、权限受限），
+     /ajax/statuses/show 就无从下手，题注只能退化成「用户 + 数字」。
+     但卡片上一般还留着作者主页链接（usercard / /u/xxxx），
+     拿这个 uid 问 /ajax/profile/info 一样能取到 screen_name。
+     另外接口偶尔返回的就是微博给新号自动生成的默认名「用户123456」——
+     这时若 DOM 里有真昵称，以真昵称为准，别把默认名当人名写上去。 */
+  const DEFAULT_NAME = /^(?:用户|微博用户|新用户|Weibo用户|微博會員|微博会员)\d{5,}$/;
+  const UNAME = new Map(); /* uid -> screen_name */
+  const UNAME_BUSY = new Set();
+  const UNAME_FAIL = new Map();
+  const UNAME_CAP = 300;
+  const UNAME_Q = [];
+  let unameTimer = 0;
+
+  /* 不是人名：默认名「用户+数字」，或干脆就是一串数字 */
+  function isDefaultName(n) {
+    const v = String(n || "").trim();
+    if (!v) return false;
+    return DEFAULT_NAME.test(v) || /^\d{5,}$/.test(v);
+  }
+
+  function queueName(uid) {
+    if (!uid || UNAME.has(uid) || UNAME_BUSY.has(uid)) return;
+    if (Date.now() - (UNAME_FAIL.get(uid) || 0) < 120000) return;
+    if (UNAME_Q.indexOf(uid) >= 0) return;
+    UNAME_Q.push(uid);
+    pumpName();
+  }
+
+  function pumpName() {
+    if (unameTimer) return;
+    const step = () => {
+      unameTimer = 0;
+      const uid = UNAME_Q.shift();
+      if (!uid) return;
+      requestName(uid);
+      if (UNAME_Q.length) unameTimer = setTimeout(step, 110);
+    };
+    unameTimer = setTimeout(step, 60);
+  }
+
+  function requestName(uid) {
+    if (typeof fetch !== "function") return;
+    UNAME_BUSY.add(uid);
+    const urls = [
+      "/ajax/profile/info?uid=" + encodeURIComponent(uid),
+      "/ajax/profile/detail?uid=" + encodeURIComponent(uid)
+    ];
+    const pick = (i) => {
+      if (i >= urls.length) {
+        UNAME_FAIL.set(uid, Date.now());
+        UNAME_BUSY.delete(uid);
+        return;
+      }
+      let pr = null;
+      try {
+        pr = fetch(urls[i], {
+          credentials: "include",
+          headers: { accept: "application/json, text/plain, */*" }
+        });
+      } catch (e) {
+        pick(i + 1);
+        return;
+      }
+      if (!pr || typeof pr.then !== "function") {
+        pick(i + 1);
+        return;
+      }
+      pr.then((r) => r.text())
+        .then((t) => {
+          let j = null;
+          try {
+            j = JSON.parse(t);
+          } catch (e) {}
+          const d = (j && j.data) || {};
+          const u = d.user || {};
+          const name = String(u.screen_name || "").trim();
+          if (!name || isDefaultName(name)) throw new Error("no name");
+          UNAME.set(uid, name);
+          if (UNAME.size > UNAME_CAP) UNAME.delete(UNAME.keys().next().value);
+          UNAME_FAIL.delete(uid);
+          UNAME_BUSY.delete(uid);
+          setTimeout(patchHeads, 30);
+        })
+        .catch(() => {
+          UNAME_BUSY.delete(uid);
+          pick(i + 1);
+        });
+    };
+    pick(0);
+  }
+
+  /* 一条卡片的昵称：接口名 → 按 uid 查到的名 → DOM 抓的名字。
+     「用户+数字」和纯数字只当占位，排在其他来源之后。 */
+  function nameFor(card) {
+    const mid = midOf(card) || "";
+    const m = mid ? META.get(mid) : null;
+    const dom = authorOf(card);
+    const uid = (m && m.uid) || uidOf(card) || "";
+    const byUid = uid ? UNAME.get(uid) || "" : "";
+    const cands = [m && m.name, byUid, dom];
+    let name = "";
+    for (let i = 0; i < cands.length; i++) {
+      const v = String(cands[i] || "").trim();
+      if (v && !isDefaultName(v)) {
+        name = v;
+        break;
+      }
+    }
+    if (!name) {
+      for (let i = 0; i < cands.length; i++) {
+        const v = String(cands[i] || "").trim();
+        /* 纯数字（把 UID 当名字）连占位都不用，交给题注的「用户 + UID」 */
+        if (v && !/^\d{5,}$/.test(v)) {
+          name = v;
+          break;
+        }
+      }
+    }
+    if (uid && (!name || isDefaultName(name))) queueName(uid);
+    return { name: name.slice(0, 24), uid: uid, mid: mid };
+  }
+
   function fingerprint(card) {
     const bodyEl = textNodeOf(card);
     /* 已经拿到接口全文就用全文：指纹也跟着变长，render 才能认出"这篇补全了" */
@@ -1608,16 +1741,10 @@
     const norm = normText(full || (bodyEl ? bodyEl.textContent : ""));
     if (!norm) return null;
 
-    const aEl = q(card, S.author);
-    let domAuthor = authorOf(card);
-    if (!domAuthor && aEl) {
-      domAuthor = String(aEl.getAttribute("nick-name") || "").trim() || (aEl.textContent || "").trim();
-      domAuthor = domAuthor.replace(/\s+/g, " ").trim().slice(0, 24);
-    }
-    /* 接口给的昵称/UID 才是权威值；作去重键时仍用 DOM 那一份，
-       免得接口晚到导致同一条被当成两条排两遍。 */
-    const meta = META.get(midOf(card) || "");
-    const author = (meta && meta.name) || domAuthor;
+    /* 昵称/UID：接口名 → 按 uid 查到的名 → DOM；缺了就排队补。
+       分桶 key 只用 mblogid / 正文，不掺昵称，接口晚到不会把一条排两遍。 */
+    const who = nameFor(card);
+    const author = who.name;
 
     const tEl = q(card, S.time);
     /* 「12-09 11:05 来自 微博网页版」只取前半段：来源里的品牌名
@@ -1625,12 +1752,12 @@
     let time = tEl ? (tEl.textContent || "").trim() : "";
     time = time.split(/来自|from/i)[0].replace(/\s+/g, " ").trim().slice(0, 24);
 
-    const uid = (meta && meta.uid) || uidOf(card);
+    const uid = who.uid;
     /* 身份不掺作者：同一条微博的两份 DOM 里昵称可能只有一份抓得到，
        掺进去就会分进两个桶、永远比不到一起（纸面重复的隐蔽来源）。 */
     const fp = {
       key: "",
-      mid: midOf(card),
+      mid: who.mid,
       norm,
       len: norm.length,
       full,
