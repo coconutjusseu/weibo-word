@@ -1003,15 +1003,48 @@
     /[?&](?:mid|mblogid|id)=([A-Za-z0-9]{6,20})/
   ];
 
-  /* 一条微博的 mblogid：先看自己的发布日期链接，再看 mid 属性，最后看正文链接 */
+  /* 一条微博的 mblogid：先看自己的发布日期链接，再看 mid 属性，最后看正文链接。
+     **绝不能把结果缓存在卡片节点上**：微博的虚拟列表会把同一个 <article>
+     拿去装另一条微博，节点还是那个节点，里面早就换人了。旧实现开头那句
+     `if (card.__wbwMid) return card.__wbwMid` 让被复用的节点永远报出上一条
+     微博的 id —— 新微博的全文、昵称、去重身份全串到旧条目上，
+     纸面就成了"刷不出新帖、只剩那几条来回跳"。
+     缓存只按"链接 → id"记，链接一换必然重新解析。 */
+  const MID_BY_HREF = new Map();
+
+  function parseMid(src) {
+    const s = String(src || "");
+    if (!s) return "";
+    /* 属性里直接就是 mblogid（字母数字混合） */
+    if (/^[A-Za-z0-9]{6,20}$/.test(s) && !/^\d+$/.test(s)) return s;
+    for (let r = 0; r < MID_RE.length; r++) {
+      const m = s.match(MID_RE[r]);
+      if (m && m[1]) return m[1];
+    }
+    return "";
+  }
+
   function midOf(card) {
     if (!card) return "";
-    if (card.__wbwMid) return card.__wbwMid;
-    const out = [];
+    let href = "";
     try {
       const d = card.querySelector('[action-type="feed_list_item_date"]');
-      if (d) out.push(String(d.getAttribute("href") || ""));
+      if (d) href = String(d.getAttribute("href") || "");
     } catch (e) {}
+
+    if (href) {
+      let hit = MID_BY_HREF.get(href);
+      if (hit === undefined) {
+        hit = parseMid(href);
+        if (MID_BY_HREF.size > 800) MID_BY_HREF.clear();
+        MID_BY_HREF.set(href, hit);
+      }
+      if (hit) return hit;
+    }
+
+    /* 没有日期链接（转发、超话聚合、已删）：属性和正文链接兜底。
+       这条路径同样每轮重读，不能缓存到节点上。 */
+    const out = [];
     try {
       ["mid", "mblogid", "omid", "data-mid"].forEach((k) => {
         const v = card.getAttribute && card.getAttribute(k);
@@ -1032,37 +1065,15 @@
       });
     } catch (e) {}
 
-    let hit = "";
-    for (let i = 0; i < out.length && !hit; i++) {
-      const s = out[i];
-      /* 属性里直接就是 mblogid（字母数字混合） */
-      if (/^[A-Za-z0-9]{6,20}$/.test(s) && !/^\d+$/.test(s)) {
-        hit = s;
-        break;
-      }
-      for (let r = 0; r < MID_RE.length; r++) {
-        const m = s.match(MID_RE[r]);
-        if (m && m[1]) {
-          hit = m[1];
-          break;
-        }
-      }
+    for (let i = 0; i < out.length; i++) {
+      const hit = parseMid(out[i]);
+      if (hit) return hit;
     }
     /* 老微博的 mblogid 就是纯数字，第二遍再收 */
-    if (!hit) {
-      for (let i = 0; i < out.length; i++) {
-        if (/^\d{10,20}$/.test(out[i])) {
-          hit = out[i];
-          break;
-        }
-      }
+    for (let i = 0; i < out.length; i++) {
+      if (/^\d{10,20}$/.test(out[i])) return out[i];
     }
-    if (hit) {
-      try {
-        card.__wbwMid = hit;
-      } catch (e) {}
-    }
-    return hit;
+    return "";
   }
 
   function fullTextFor(card) {
@@ -2139,6 +2150,60 @@
     return removed;
   }
 
+  /* ---------------- 新条目落位 ----------------
+     旧实现不管三七二十一 appendChild 到最后：源站把某条顶到最前面，
+     纸上却排到末尾；虚拟列表回收节点后又"重新出现"的条目也一律甩到底部 ——
+     用户看到的就是"几条信息反复乱跳"。
+
+     两条规矩：
+       ① 文档没在滚动（停在顶部）→ 按源站顺序插到该在的位置，刷新出来的新帖就在最上面；
+       ② 已经往下读了 → 绝不往阅读位置上方插东西，一律续在文末。
+          文档只向下长，看到一半的内容不会突然被顶下去。 */
+  function placeSection(sec, card, cards) {
+    const flow = state.flow;
+    if (!flow) return;
+    const doc = document.getElementById("wbw-doc");
+    const atTop = !doc || doc.scrollTop <= 64;
+    if (!atTop) {
+      flow.appendChild(sec);
+      return;
+    }
+    const mine = cards.indexOf(card);
+    let before = null;
+    const kids = flow.children;
+    for (let i = 0; i < kids.length; i++) {
+      const n = kids[i];
+      if (!n.classList || !n.classList.contains("wbw-sec")) continue;
+      const oc = n.__wbwCard;
+      const oi = oc ? cards.indexOf(oc) : -1;
+      /* 来源已经不在当前窗口里 = 再往下都是早先攒下的旧内容，
+         新条目不该插到它们中间 */
+      if (oi < 0) break;
+      if (mine >= 0 && oi > mine) {
+        before = n;
+        break;
+      }
+    }
+    if (before) flow.insertBefore(sec, before);
+    else flow.appendChild(sec);
+  }
+
+  /* 纸面清空必须连"这一轮排过谁"的标记一起作废。
+     旧实现只清 DOM 不换 epoch：卡片上 __wbwSec === epoch 还在，
+     源站一恢复，所有卡片都判定"这轮已处理"直接 return ——
+     纸面永远空白，只有整页刷新才有内容。 */
+  function resetFlow() {
+    if (state.flow) state.flow.innerHTML = "";
+    state.cards = [];
+    state.count = 0;
+    state.words = 0;
+    state.figs = 0;
+    state.dups = 0;
+    state.epoch++;
+    secBuckets.clear();
+    SEC_INDEX.length = 0;
+  }
+
   function render() {
     const doc = ensureDoc();
     const flow = state.flow;
@@ -2170,16 +2235,18 @@
 
     if (!cards.length) {
       const switching = state.feedAt && Date.now() - state.feedAt < 6000;
+      /* 纸上已经有内容，这一轮只是源站短暂没给卡（虚拟列表换批、渲染空档）：
+         保持原样等下一轮，绝不把整份文档清掉再"正在加载…"。
+         用户看到文档整个消失再长回来，就是"反复乱跳"的另一半。 */
+      if (state.count > 0 && flow.querySelector(".wbw-sec")) {
+        updateWordCount();
+        return;
+      }
       if (switching) {
-        if (!flow.querySelector(".wbw-loading")) {
-          flow.innerHTML = "";
-          renderPending("正在加载…");
-        }
+        resetFlow();
+        renderPending("正在加载…");
       } else if (!flow.querySelector(".wbw-empty")) {
-        flow.innerHTML = "";
-        state.count = 0;
-        state.figs = 0;
-        state.words = 0;
+        resetFlow();
         renderEmpty(flow);
       }
       updateWordCount();
@@ -2207,10 +2274,23 @@
           }
         }
       }
-      /* 微博的虚拟列表会复用同一个 DOM 节点装不同微博。节点被复用后
-         __wbwSig 还留着上一条的身份，照旧认领就会把别人的正文改到这条上。
-         id 对不上就当没认领过，重新按内容找位置。 */
-      if (owner && owner.__wbwMid && fp.mid && owner.__wbwMid !== fp.mid) owner = null;
+      /* 微博的虚拟列表会复用同一个 DOM 节点装别的微博。旧实现只在 id 对不上时
+         解除认领，可两条没 id 的微博（转发、超话、已删）永远对不上 —— 旧 section
+         就被永久绑在这个节点上，节点换了内容纸面还在原地，新微博一条也排不出来。
+         现在按"是不是同一篇"判：id 不同、或正文根本不是同一篇（前缀/85% 都不成立）
+         = 节点被回收过。旧条目解绑留档（正文是抄在纸上的，不跟着节点走），
+         新内容必须重新排。 */
+      if (owner) {
+        const midClash = !!(owner.__wbwMid && fp.mid && owner.__wbwMid !== fp.mid);
+        const bodyClash = !midClash && !samePost(owner.__wbwNorm || "", fp.norm);
+        if (midClash || bodyClash) {
+          owner.__wbwCard = null;
+          owner.__wbwSig = "";
+          owner = null;
+          card.__wbwSec = -1;
+          card.__wbwSig = "";
+        }
+      }
       if (owner) {
         /* 同一张卡片：内容可能刚被补长，就地更新正文，不重复插入 */
         if (fp.len > (owner.__wbwBodyLen || 0) + 4) refreshSection(owner, card, fp);
@@ -2222,7 +2302,11 @@
         syncMore(owner, card);
         return;
       }
-      if (card.__wbwSec === state.epoch) return;
+      /* 「这个节点这一轮已经处理过」不能只按轮次记。
+         节点被虚拟列表拿去装另一条微博后，轮次没变、内容全变了；
+         只比 epoch 就会直接 return —— 用户看到的"刷不出新帖"就是这么来的。
+         必须连身份一起比：同一轮、同一个身份，才真的是重复劳动。 */
+      if (card.__wbwSec === state.epoch && card.__wbwSig === fp.key) return;
 
       /* 先查桶，再顺序扫全部已排 section：这轮才拿到 mblogid/接口全文时
          桶的 key 会变，只查桶会把同一条当成新内容再排一遍。 */
@@ -2266,7 +2350,7 @@
       card.__wbwSig = fp.key;
       bucketOf(fp.key).push(sec);
       SEC_INDEX.push(sec);
-      flow.appendChild(sec);
+      placeSection(sec, card, cards);
       state.count++;
       /* 字数增量累加，不再每轮去读整篇 textContent */
       state.words += sec.__wbwLen;
@@ -3200,6 +3284,38 @@
   }
 
   window.addEventListener("scroll", nearBottom, { passive: true });
+
+  /* 心跳二：只认"卡片正文变了"就重排。
+     MutationObserver 只收得到 childList（新增/删除元素节点），可虚拟列表
+     换内容时经常只是改已有元素里的文字 —— 一条记录都没有，render 根本不跑。
+     用户点刷新、微博自己刷新，纸面就永远停在最初那几条。
+     这里每 600ms 比一次当前窗口里卡片的正文指纹，变了才排，
+     不比对互动数/时间，避免数字一跳就整篇重绘。 */
+  let lastFeedSig = "";
+  function feedSig() {
+    const list = state.cards || [];
+    let n = 0;
+    let s = "";
+    for (let i = 0; i < list.length && i < 24; i++) {
+      const c = list[i];
+      if (!c || !c.isConnected) continue;
+      n++;
+      let t = "";
+      try {
+        const b = textNodeOf(c);
+        t = normText(b ? b.textContent : "").slice(0, 60);
+      } catch (e) {}
+      s += t + "\u0001";
+    }
+    return n + "|" + s;
+  }
+  setInterval(() => {
+    if (!state.on || document.hidden || !state.flow) return;
+    const sig = feedSig();
+    if (sig === lastFeedSig) return;
+    lastFeedSig = sig;
+    render();
+  }, 600);
 
   /* 心跳：停住不动也继续催；顺手把新卡片捞进来 */
   setInterval(() => {
