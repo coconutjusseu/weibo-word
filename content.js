@@ -703,8 +703,9 @@
     '[class*="Feed_control"],[class*="toolbar"],[class*="card-act"],[class*="head-info"],' +
     '[class*="Feed_head"],footer,script,style,noscript,[data-wbw-owned],.wbw-hide,.wbw-emo';
 
-  function bodyTextOf(src) {
-    const box = src.cloneNode(true);
+  /* 清一遍：去掉界面模块、表情图换回文字、删掉媒体与「展开/收起」这类操作字。
+     源页面节点和接口返回的 HTML 都走这一套，保证纸上只有正文。 */
+  function prepBox(box) {
     try {
       box.querySelectorAll(TEXT_SKIP_SEL).forEach((n) => n.remove());
     } catch (e) {}
@@ -725,7 +726,11 @@
     box.querySelectorAll("a,span,div,em,i,b,button,[action-type]").forEach((n) => {
       if (isExpandLabel(expandLabelOf(n))) n.remove();
     });
+    return box;
+  }
 
+  /* 只收文字：<br> 与块级边界算换行。 */
+  function textOfTree(root) {
     const out = [];
     const walk = (n) => {
       Array.prototype.slice.call(n.childNodes).forEach((c) => {
@@ -747,13 +752,28 @@
         walk(c);
       });
     };
-    walk(box);
+    walk(root);
     return out.join("");
   }
 
-  function cleanClone(src) {
+  function bodyTextOf(src) {
+    return textOfTree(prepBox(src.cloneNode(true)));
+  }
+
+  /* 长文接口返回的 longTextContent 是 HTML 片段，按同一套规则转成纯文字 */
+  function htmlToText(html) {
+    const d = document.createElement("div");
+    try {
+      d.innerHTML = String(html || "");
+    } catch (e) {
+      return "";
+    }
+    return textOfTree(prepBox(d));
+  }
+
+  function parasOf(raw) {
     const frag = document.createDocumentFragment();
-    String(bodyTextOf(src) || "")
+    String(raw || "")
       .split(/\n+/)
       .forEach((line) => {
         const t = line
@@ -768,6 +788,11 @@
         frag.appendChild(p);
       });
     return frag;
+  }
+
+  /* 从源页面正文节点取纯文字再切段（旧调用点仍用它） */
+  function cleanClone(src) {
+    return parasOf(bodyTextOf(src));
   }
 
   /* 纸面清壳：我们自己生成的节点里，任何既没有文字、也没有附件/图标的块级元素
@@ -865,6 +890,141 @@
       } catch (e) {}
     }
     return best;
+  }
+
+  /* ---------------- 长文全文：直接问接口要 ----------------
+     真机「展开全文」点了没反应的根因不在识别，而在微博的展开是 React 内部动作：
+     节点随时被替换、事件还要过命中判断，脚本替它点并不可靠（1.9.8 ~ 1.9.12
+     改了四轮识别规则都没治好）。
+     微博自己展开时请求的是同源接口 /ajax/statuses/longtext?id={mblogid}，
+     返回 data.longTextContent 就是全文。同源、带 cookie，直接拿结果，
+     不碰 DOM、不点任何按钮 —— 从机制上就不存在"点了没反应"。
+     点源页面只作为兜底保留。 */
+  const FULL = new Map(); /* mblogid -> 全文纯文本 */
+  const FULL_BUSY = new Set(); /* 正在请求的 mblogid */
+  const FULL_FAIL = new Map(); /* mblogid -> 上次失败时间 */
+  const FULL_CAP = 80;
+
+  const MID_RE = [
+    /\/status\/([A-Za-z0-9]{6,20})/,
+    /\/detail\/([A-Za-z0-9]{6,20})/,
+    /\/(?:u\/)?\d{5,20}\/([A-Za-z0-9]{6,20})(?:[?#/]|$)/,
+    /[?&](?:mid|mblogid|id)=([A-Za-z0-9]{6,20})/
+  ];
+
+  /* 一条微博的 mblogid：先看自己的发布日期链接，再看 mid 属性，最后看正文链接 */
+  function midOf(card) {
+    if (!card) return "";
+    if (card.__wbwMid) return card.__wbwMid;
+    const out = [];
+    try {
+      const d = card.querySelector('[action-type="feed_list_item_date"]');
+      if (d) out.push(String(d.getAttribute("href") || ""));
+    } catch (e) {}
+    try {
+      ["mid", "mblogid", "omid", "data-mid"].forEach((k) => {
+        const v = card.getAttribute && card.getAttribute(k);
+        if (v) out.push(String(v));
+      });
+    } catch (e) {}
+    try {
+      let n = 0;
+      card.querySelectorAll('a[href*="/status/"],a[href*="/detail/"]').forEach((a) => {
+        if (n++ >= 8) return;
+        /* 转发正文里的原微博链接要排除：拿错了 mblogid 会把别人的全文
+           塞进这一条，比展开不了更糟 */
+        try {
+          if (a.closest('[node-type="feed_list_forwardContent"],[class*="retweet"],[class*="forward"],[class*="Forward"]'))
+            return;
+        } catch (e) {}
+        out.push(String(a.getAttribute("href") || ""));
+      });
+    } catch (e) {}
+
+    let hit = "";
+    for (let i = 0; i < out.length && !hit; i++) {
+      const s = out[i];
+      /* 属性里直接就是 mblogid（字母数字混合） */
+      if (/^[A-Za-z0-9]{6,20}$/.test(s) && !/^\d+$/.test(s)) {
+        hit = s;
+        break;
+      }
+      for (let r = 0; r < MID_RE.length; r++) {
+        const m = s.match(MID_RE[r]);
+        if (m && m[1]) {
+          hit = m[1];
+          break;
+        }
+      }
+    }
+    /* 老微博的 mblogid 就是纯数字，第二遍再收 */
+    if (!hit) {
+      for (let i = 0; i < out.length; i++) {
+        if (/^\d{10,20}$/.test(out[i])) {
+          hit = out[i];
+          break;
+        }
+      }
+    }
+    if (hit) {
+      try {
+        card.__wbwMid = hit;
+      } catch (e) {}
+    }
+    return hit;
+  }
+
+  function fullTextFor(card) {
+    const mid = midOf(card);
+    return mid ? FULL.get(mid) || "" : "";
+  }
+
+  /* 请求全文。同一个 mblogid 失败后 8 秒内不重试（手动点会 force 一次）。 */
+  function fetchFullText(mid, force) {
+    if (!mid || FULL.has(mid) || FULL_BUSY.has(mid)) return false;
+    if (!force && Date.now() - (FULL_FAIL.get(mid) || 0) < 8000) return false;
+    if (typeof fetch !== "function") return false;
+    FULL_BUSY.add(mid);
+    let p = null;
+    try {
+      p = fetch("/ajax/statuses/longtext?id=" + encodeURIComponent(mid), {
+        credentials: "include",
+        headers: { accept: "application/json, text/plain, */*" }
+      });
+    } catch (e) {
+      FULL_BUSY.delete(mid);
+      FULL_FAIL.set(mid, Date.now());
+      return false;
+    }
+    if (!p || typeof p.then !== "function") {
+      FULL_BUSY.delete(mid);
+      return false;
+    }
+    p.then((r) => r.text())
+      .then((t) => {
+        let j = null;
+        try {
+          j = JSON.parse(t);
+        } catch (e) {}
+        const data = (j && j.data) || {};
+        const html = data.longTextContent || data.text || "";
+        const text = html ? htmlToText(html) : "";
+        if (!text || normText(text).length < 24) throw new Error("no long text");
+        FULL.set(mid, text);
+        if (FULL.size > FULL_CAP) {
+          const k = FULL.keys().next().value;
+          FULL.delete(k);
+        }
+        FULL_FAIL.delete(mid);
+        setTimeout(render, 40);
+      })
+      .catch(() => {
+        FULL_FAIL.set(mid, Date.now());
+      })
+      .then(() => {
+        FULL_BUSY.delete(mid);
+      });
+    return true;
   }
 
   /* ---------------- 长微博：展开全文 ---------------- */
@@ -1002,6 +1162,7 @@
      变成"展开全文"，永远不可能以省略号结尾，于是入口一直不出现，
      用户看到的就是"展开全文点不了"。 */
   function bodyTailTruncated(card) {
+    if (fullTextFor(card)) return false;
     const n = textNodeOf(card);
     if (!n) return false;
     const t = String(bodyTextOf(n) || "").trim();
@@ -1011,7 +1172,14 @@
 
   /* 自动替用户点一次“展开全文”（源页面只是隐去，仍可点击）。
      点完微博会把正文补长，下一轮 render 通过长度差看出来并就地替换。 */
+  /* 自动补全文：优先问接口（可靠），失败才替用户点一次源页面的展开按钮。 */
   function maybeExpand(card) {
+    if (!fullTextFor(card)) {
+      const mid0 = midOf(card);
+      if (mid0 && (expandNodeOf(card) || bodyTailTruncated(card))) {
+        if (fetchFullText(mid0)) return true;
+      }
+    }
     const node = expandNodeOf(card);
     if (!node) return false;
     /* 不是明确的“展开全文”，正文结尾也没有省略号：不自动点 */
@@ -1039,7 +1207,10 @@
      点了没变化也会明确回一句「已显示全部内容」，不会静默无反应。 */
   function syncMore(sec, card) {
     const old = sec.querySelector(".wbw-more");
-    const need = !card.__wbwExpOk && !!expandNodeOf(card);
+    /* 已经拿到全文就没有入口可言；否则只要还有展开控件、或正文确实被省略号截断，
+       都给入口 —— 接口取不到时这是最后一条路。 */
+    const need =
+      !fullTextFor(card) && !card.__wbwExpOk && (!!expandNodeOf(card) || bodyTailTruncated(card));
     if (!need) {
       if (old) old.remove();
       return;
@@ -1057,27 +1228,153 @@
       const node0 = textNodeOf(card);
       const before = normText(node0 ? node0.textContent : "").length;
       link.textContent = "［展开中…］";
-      /* 真机上展开入口常是 <a><span>展开全文</span></a>，事件可能绑在任一层。
-         把去重后的候选都点一遍，并带上"临时可交互"，避免只点父/只点子而没触发。 */
+      /* 主路径：同源接口直接取全文，不点页面 */
+      const mid = midOf(card);
+      if (mid) fetchFullText(mid, true);
+      /* 兜底：仍替源页面点一次（事件可能挂在父/子任一层） */
       const targets = expandTargets(card);
-      withTouchable(card, () => {
-        targets.forEach((n) => fireClick(n));
-      });
-      /* 微博展开全文是异步补入正文，给足重绘与等待时间 */
-      [120, 350, 800, 1500, 2600, 4200].forEach((ms) => setTimeout(render, ms));
-      /* 6 秒后还没变长，就别让用户继续白点：明确告诉他已经显示全部内容 */
+      if (targets.length) withTouchable(card, () => targets.forEach((n) => fireClick(n)));
+      [200, 500, 900, 1600, 2600].forEach((ms) => setTimeout(render, ms));
+      /* 收尾：拿到全文就撤掉入口；正文变长也算成功；两者都不成立才提示重试，
+         绝不假装"已显示全部内容"糊过去。 */
       setTimeout(() => {
-        const n2 = textNodeOf(card);
-        const after = normText(n2 ? n2.textContent : "").length;
         const m = sec.querySelector(".wbw-more");
         if (!m) return;
-        if (after > before + 20) return;
+        if (fullTextFor(card)) {
+          m.remove();
+          return;
+        }
+        const n2 = textNodeOf(card);
+        const after = normText(n2 ? n2.textContent : "").length;
+        if (after > before + 20) {
+          m.remove();
+          return;
+        }
+        if (bodyTailTruncated(card)) {
+          m.textContent = "［没取到全文，点此重试］";
+          return;
+        }
         m.textContent = "［已显示全部内容］";
         m.classList.add("done");
         card.__wbwExpOk = 1;
-      }, 6000);
+      }, 5000);
     });
     sec.appendChild(link);
+  }
+
+  /* ---------------- 昵称 / UID：以接口为准 ----------------
+     真机作者节点每年换一次 class，靠 DOM 猜昵称总会有漏网的（徽章、
+     等级、置顶标签、默认昵称「用户+数字」都会被当成人名写进题注）。
+     微博自己的 /ajax/statuses/show?id={mblogid} 返回的 user.screen_name
+     和 user.idstr 才是权威值。拿不到就退回 DOM 结果，不影响显示。 */
+  const META = new Map(); /* mblogid -> { name, uid } */
+  const META_BUSY = new Set();
+  const META_FAIL = new Map();
+  const META_CAP = 200;
+  const META_Q = [];
+  let metaTimer = 0;
+
+  function queueMeta(mid) {
+    if (!mid || META.has(mid) || META_BUSY.has(mid)) return;
+    if (Date.now() - (META_FAIL.get(mid) || 0) < 60000) return;
+    if (META_Q.indexOf(mid) >= 0) return;
+    META_Q.push(mid);
+    pumpMeta();
+  }
+
+  /* 一条一条来，别在首屏同时打几十个请求出去 */
+  function pumpMeta() {
+    if (metaTimer) return;
+    const step = () => {
+      metaTimer = 0;
+      const mid = META_Q.shift();
+      if (!mid) return;
+      requestMeta(mid);
+      if (META_Q.length) metaTimer = setTimeout(step, 90);
+    };
+    metaTimer = setTimeout(step, 40);
+  }
+
+  function requestMeta(mid) {
+    if (typeof fetch !== "function") return;
+    META_BUSY.add(mid);
+    let p = null;
+    try {
+      p = fetch("/ajax/statuses/show?id=" + encodeURIComponent(mid), {
+        credentials: "include",
+        headers: { accept: "application/json, text/plain, */*" }
+      });
+    } catch (e) {
+      META_BUSY.delete(mid);
+      META_FAIL.set(mid, Date.now());
+      return;
+    }
+    if (!p || typeof p.then !== "function") {
+      META_BUSY.delete(mid);
+      return;
+    }
+    p.then((r) => r.text())
+      .then((t) => {
+        let j = null;
+        try {
+          j = JSON.parse(t);
+        } catch (e) {}
+        const d = (j && j.data) || {};
+        const u = d.user || {};
+        const name = String(u.screen_name || "").trim();
+        const uid = String(u.idstr || u.id || "").trim();
+        if (!name && !uid) throw new Error("no meta");
+        META.set(mid, { name, uid });
+        if (META.size > META_CAP) {
+          const k = META.keys().next().value;
+          META.delete(k);
+        }
+        META_FAIL.delete(mid);
+        setTimeout(patchHeads, 30);
+      })
+      .catch(() => {
+        META_FAIL.set(mid, Date.now());
+      })
+      .then(() => {
+        META_BUSY.delete(mid);
+      });
+  }
+
+  /* 昵称后到时就地改题注，不重排整条，也不产生重复条目 */
+  function patchHeads() {
+    const arrs = [];
+    try {
+      secBuckets.forEach((a) => arrs.push(a));
+    } catch (e) {
+      return;
+    }
+    arrs.forEach((arr) => {
+      arr.forEach((sec) => {
+        if (!sec || !sec.isConnected) return;
+        const card = sec.__wbwCard;
+        if (!card) return;
+        const m = META.get(midOf(card) || "");
+        if (!m || !m.name) return;
+        const head = sec.querySelector(".wbw-head");
+        const at = head ? head.querySelector(".wbw-at") : null;
+        if (!at) return;
+        const want = "@" + m.name;
+        if (String(at.textContent || "") !== want) at.textContent = want;
+        const dup = !!(m.uid && m.name.indexOf(m.uid) >= 0);
+        let u = head.querySelector(".wbw-uid");
+        if (m.uid && !dup) {
+          if (!u) {
+            u = el("span", "wbw-uid", "UID " + m.uid);
+            if (at.nextSibling) head.insertBefore(u, at.nextSibling);
+            else head.appendChild(u);
+          } else if (String(u.textContent || "") !== "UID " + m.uid) {
+            u.textContent = "UID " + m.uid;
+          }
+        } else if (u) {
+          u.remove();
+        }
+      });
+    });
   }
 
   /* ---------------- 作者名 / 用户 id ----------------
@@ -1164,15 +1461,21 @@
      只比归一化后的长度和内容，不比原文格式，"折叠 → 展开"仍认得出是同一条。 */
   function fingerprint(card) {
     const bodyEl = textNodeOf(card);
-    const norm = normText(bodyEl ? bodyEl.textContent : "");
+    /* 已经拿到接口全文就用全文：指纹也跟着变长，render 才能认出"这篇补全了" */
+    const full = fullTextFor(card);
+    const norm = normText(full || (bodyEl ? bodyEl.textContent : ""));
     if (!norm) return null;
 
     const aEl = q(card, S.author);
-    let author = authorOf(card);
-    if (!author && aEl) {
-      author = String(aEl.getAttribute("nick-name") || "").trim() || (aEl.textContent || "").trim();
-      author = author.replace(/\s+/g, " ").trim().slice(0, 24);
+    let domAuthor = authorOf(card);
+    if (!domAuthor && aEl) {
+      domAuthor = String(aEl.getAttribute("nick-name") || "").trim() || (aEl.textContent || "").trim();
+      domAuthor = domAuthor.replace(/\s+/g, " ").trim().slice(0, 24);
     }
+    /* 接口给的昵称/UID 才是权威值；作去重键时仍用 DOM 那一份，
+       免得接口晚到导致同一条被当成两条排两遍。 */
+    const meta = META.get(midOf(card) || "");
+    const author = (meta && meta.name) || domAuthor;
 
     const tEl = q(card, S.time);
     /* 「12-09 11:05 来自 微博网页版」只取前半段：来源里的品牌名
@@ -1180,11 +1483,12 @@
     let time = tEl ? (tEl.textContent || "").trim() : "";
     time = time.split(/来自|from/i)[0].replace(/\s+/g, " ").trim().slice(0, 24);
 
-    const uid = uidOf(card);
+    const uid = (meta && meta.uid) || uidOf(card);
     return {
-      key: (author || uid || "?") + "|" + norm.slice(0, 60),
+      key: (domAuthor || uid || "?") + "|" + norm.slice(0, 60),
       norm,
       len: norm.length,
+      full,
       author,
       uid,
       time,
@@ -1198,7 +1502,8 @@
     if (!body) return false;
     const oldLen = sec.__wbwLen || 0;
 
-    const frag = fp.bodyEl ? cleanClone(fp.bodyEl) : document.createDocumentFragment();
+    const full = fp.full || fullTextFor(card);
+    const frag = full ? parasOf(full) : fp.bodyEl ? cleanClone(fp.bodyEl) : document.createDocumentFragment();
     body.innerHTML = "";
     while (frag.firstChild) body.appendChild(frag.firstChild);
 
@@ -1260,8 +1565,8 @@
     }
 
     const body = el("div", "wbw-body");
-    if (fp.bodyEl) {
-      const frag = cleanClone(fp.bodyEl);
+    const frag = fp.full ? parasOf(fp.full) : fp.bodyEl ? cleanClone(fp.bodyEl) : null;
+    if (frag) {
       while (frag.firstChild) body.appendChild(frag.firstChild);
     }
     const hasText = (body.textContent || "").trim().length > 0;
@@ -1511,6 +1816,8 @@
       /* 折叠的长微博：先替用户点掉源页面的“展开全文”，
          点完正文会补长，下面靠长度差认出来并就地替换 */
       maybeExpand(card);
+      /* 昵称/UID 以接口为准，排队去问（有限并发，失败就退回 DOM 结果） */
+      queueMeta(midOf(card));
 
       const fp = fingerprint(card);
       if (!fp) return;
