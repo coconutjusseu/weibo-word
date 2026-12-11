@@ -809,7 +809,7 @@
        真机上它常是 <a><span>展开全文<i/></span></a>——只看叶子节点是认不出来的
        （每个叶子都带着子元素），所以这里对每个元素整体取"去装饰后的短标签"。 */
     box.querySelectorAll("a,span,div,em,i,b,button,[action-type]").forEach((n) => {
-      if (isExpandLabel(expandLabelOf(n))) n.remove();
+      if (isUiLabel(expandLabelOf(n))) n.remove();
     });
     return box;
   }
@@ -861,11 +861,17 @@
     String(raw || "")
       .split(/\n+/)
       .forEach((line) => {
-        const t = line
+        let t = line
           .replace(/[\u200b-\u200f\ufeff]/g, "")
           .replace(/\u00a0/g, " ")
           .replace(/[ \t\r\f\v]+/g, " ")
           .trim();
+        if (!t) return;
+        /* 整行就是「展开全文 / 收起」＝界面字，不是正文 */
+        if (UI_LABEL_SET.test(t)) return;
+        /* 界面字紧贴正文时（真机常见「…没有以后了…收起」）按标点断开再剥掉；
+           只认"省略号/空白 + 界面字"结尾，正文里正常的"收起"不会被误删。 */
+        t = t.replace(/(?:[…⋯]|\.{3,}|\s)(?:收起|收起全文|展开全文|查看全文|显示全文)\s*$/, "").trim();
         if (!t) return;
         const p = document.createElement("p");
         p.className = "wbw-p";
@@ -1065,9 +1071,21 @@
   }
 
   /* 请求全文。同一个 mblogid 失败后 8 秒内不重试（手动点会 force 一次）。 */
-  function fetchFullText(mid, force) {
-    if (!mid || FULL.has(mid) || FULL_BUSY.has(mid)) return false;
-    if (!force && Date.now() - (FULL_FAIL.get(mid) || 0) < 8000) return false;
+  function fetchFullText(mid, force, done) {
+    const ok = (v) => {
+      try {
+        if (done) done(v);
+      } catch (e) {}
+    };
+    if (!mid || FULL_BUSY.has(mid)) return false;
+    if (FULL.has(mid)) {
+      ok(true);
+      return false;
+    }
+    if (!force && Date.now() - (FULL_FAIL.get(mid) || 0) < 8000) {
+      ok(false);
+      return false;
+    }
     if (typeof fetch !== "function") return false;
     FULL_BUSY.add(mid);
     let p = null;
@@ -1079,10 +1097,12 @@
     } catch (e) {
       FULL_BUSY.delete(mid);
       FULL_FAIL.set(mid, Date.now());
+      ok(false);
       return false;
     }
     if (!p || typeof p.then !== "function") {
       FULL_BUSY.delete(mid);
+      ok(false);
       return false;
     }
     p.then((r) => r.text())
@@ -1102,9 +1122,11 @@
         }
         FULL_FAIL.delete(mid);
         setTimeout(render, 40);
+        ok(true);
       })
       .catch(() => {
         FULL_FAIL.set(mid, Date.now());
+        ok(false);
       })
       .then(() => {
         FULL_BUSY.delete(mid);
@@ -1117,6 +1139,11 @@
      旧的精确正则 + children.length>1 直接跳过，结果是文档里的入口点了没反应。
      这里按“去掉装饰符号后的短标签”认，并允许图标 + 文字两层子元素。 */
   const EXPAND_SET = /^(展开全文|查看全文|显示全文|点击展开|点此展开|展开更多|查看更多|展开|全文)$/;
+  /* 「收起」是已展开后的界面字，绝不能当成展开控件去点（点了会把正文收回去），
+     但它同样是界面字，必须从正文里清掉——1.9.x 只清了「展开」，
+     结果纸条上出现「…没有以后了…收起」，和正文糊在一行里。 */
+  const FOLD_SET = /^(收起|收起全文|折叠|收起全部)$/;
+  const UI_LABEL_SET = /^(展开全文|查看全文|显示全文|点击展开|点此展开|展开更多|查看更多|展开|全文|收起|收起全文|折叠|收起全部)$/;
 
   function expandLabelOf(n) {
     const t = normText(n && n.textContent)
@@ -1126,6 +1153,30 @@
   }
   function isExpandLabel(t) {
     return !!t && EXPAND_SET.test(t);
+  }
+  function isUiLabel(t) {
+    return !!t && UI_LABEL_SET.test(t);
+  }
+
+  /* 这条卡片现在是不是「已展开」——正文末尾挂着「收起」就是。
+     已展开时不能再给「展开全文」入口，否则用户点它会把正文收回去，
+     看起来就像"点了展开、内容反而没了"。 */
+  function expandedNow(card) {
+    if (!card) return false;
+    let hit = false;
+    try {
+      card.querySelectorAll("a,span,div,em,i,b,[role=\"button\"]").forEach((n) => {
+        if (hit) return;
+        const t = expandLabelOf(n);
+        if (!t || !FOLD_SET.test(t)) return;
+        /* 页面上留着的 display:none 旧节点不算「已展开」 */
+        try {
+          if (window.getComputedStyle && window.getComputedStyle(n).display === "none") return;
+        } catch (e) {}
+        hit = true;
+      });
+    } catch (e) {}
+    return hit;
   }
   /* 源页面整体是 visibility:hidden + opacity:0 + pointer-events:none。
      dispatchEvent 本身不受影响，可微博不少处理器会自己做命中判断
@@ -1247,7 +1298,7 @@
      变成"展开全文"，永远不可能以省略号结尾，于是入口一直不出现，
      用户看到的就是"展开全文点不了"。 */
   function bodyTailTruncated(card) {
-    if (fullTextFor(card)) return false;
+    if (fullTextFor(card) || expandedNow(card)) return false;
     const n = textNodeOf(card);
     if (!n) return false;
     const t = String(bodyTextOf(n) || "").trim();
@@ -1257,33 +1308,16 @@
 
   /* 自动替用户点一次“展开全文”（源页面只是隐去，仍可点击）。
      点完微博会把正文补长，下一轮 render 通过长度差看出来并就地替换。 */
-  /* 自动补全文：优先问接口（可靠），失败才替用户点一次源页面的展开按钮。 */
+  /* 自动补全文：只问接口，绝不替用户点源页面。
+     以前这里是"接口失败就替用户点一下展开按钮"——结果用户根本没点，
+     源页面被脚本点开了，正文末尾冒出「收起」，而纸面正文又没跟着变，
+     看着就像"没点展开却出现了收起"。现在自动路径只走接口；
+     点源页面只保留在用户亲手点「展开全文」时作为兜底。 */
   function maybeExpand(card) {
-    if (!fullTextFor(card)) {
-      const mid0 = midOf(card);
-      if (mid0 && (expandNodeOf(card) || bodyTailTruncated(card))) {
-        if (fetchFullText(mid0)) return true;
-      }
-    }
-    const node = expandNodeOf(card);
-    if (!node) return false;
-    /* 不是明确的“展开全文”，正文结尾也没有省略号：不自动点 */
-    if (!HARD_EXPAND.test(expandLabelOf(node) || "") && !bodyTailTruncated(card)) return false;
-
-    const el2 = textNodeOf(card);
-    const len = normText(el2 ? el2.textContent : "").length;
-    if (card.__wbwExpBase == null) card.__wbwExpBase = len;
-    else if (len > card.__wbwExpBase + 20) card.__wbwExpOk = 1;
-    if (card.__wbwExpOk) return false;
-
-    const tries = card.__wbwExpN || 0;
-    if (tries >= 4) return false;
-    const now = Date.now();
-    if (card.__wbwExpAt && now - card.__wbwExpAt < 1100) return false;
-    card.__wbwExpN = tries + 1;
-    card.__wbwExpAt = now;
-    withTouchable(card, () => fireClick(node));
-    return true;
+    if (fullTextFor(card) || expandedNow(card)) return false;
+    const mid0 = midOf(card);
+    if (mid0 && (expandNodeOf(card) || bodyTailTruncated(card))) return fetchFullText(mid0);
+    return false;
   }
 
   /* 文档里的「展开全文」：自动点不掉时留给用户自己点。
@@ -1291,21 +1325,25 @@
      门槛太严的结果就是该给的时候不给，用户根本无处可点。
      点了没变化也会明确回一句「已显示全部内容」，不会静默无反应。 */
   function syncMore(sec, card) {
-    const old = sec.querySelector(".wbw-more");
-    /* 已经拿到全文就没有入口可言；否则只要还有展开控件、或正文确实被省略号截断，
-       都给入口 —— 接口取不到时这是最后一条路。 */
+    let old = sec.querySelector(".wbw-more");
+    /* 已经拿到全文、源页面已经展开（正文末尾挂着「收起」）、或这篇本来就没截断，
+       都不该再有入口。以前少了「已展开」这条，用户点过一次后入口还在，
+       再点就是把正文收回去。 */
     const need =
-      !fullTextFor(card) && !card.__wbwExpOk && (!!expandNodeOf(card) || bodyTailTruncated(card));
+      !fullTextFor(card) &&
+      !expandedNow(card) &&
+      !card.__wbwExpOk &&
+      (!!expandNodeOf(card) || bodyTailTruncated(card));
     if (!need) {
       if (old) old.remove();
       return;
     }
     if (old) return;
+    old = null;
     const link = el("a", "wbw-more", "［展开全文］");
     link.addEventListener("click", (ev) => {
       ev.preventDefault();
       ev.stopPropagation();
-      /* 手动点 = 用户明确要全文，清掉自动展开的次数/节流限制 */
       card.__wbwExpN = 0;
       card.__wbwExpAt = 0;
       card.__wbwExpOk = 0;
@@ -1313,28 +1351,37 @@
       const node0 = textNodeOf(card);
       const before = normText(node0 ? node0.textContent : "").length;
       link.textContent = "［展开中…］";
-      /* 主路径：同源接口直接取全文，不点页面 */
-      const mid = midOf(card);
-      if (mid) fetchFullText(mid, true);
-      /* 兜底：仍替源页面点一次（事件可能挂在父/子任一层） */
-      const targets = expandTargets(card);
-      if (targets.length) withTouchable(card, () => targets.forEach((n) => fireClick(n)));
-      [200, 500, 900, 1600, 2600].forEach((ms) => setTimeout(render, ms));
-      /* 收尾：拿到全文就撤掉入口；正文变长也算成功；两者都不成立才提示重试，
-         绝不假装"已显示全部内容"糊过去。 */
-      setTimeout(() => {
+      let settled = false;
+      /* 收尾统一走这里：拿到全文 / 正文变长 / 源页面已展开 → 撤入口；
+         三者都不成立才提示重试，绝不假装"已显示全部内容"。 */
+      const settle = (final) => {
+        if (settled) return;
         const m = sec.querySelector(".wbw-more");
-        if (!m) return;
+        if (!m) {
+          settled = true;
+          return;
+        }
         if (fullTextFor(card)) {
+          settled = true;
+          m.remove();
+          return;
+        }
+        if (expandedNow(card)) {
+          /* 源页面已展开：接口没给全文也能直接从展开后的正文重排这一条 */
+          adoptLatest(sec, card);
+          settled = true;
           m.remove();
           return;
         }
         const n2 = textNodeOf(card);
         const after = normText(n2 ? n2.textContent : "").length;
         if (after > before + 20) {
+          adoptLatest(sec, card);
+          settled = true;
           m.remove();
           return;
         }
+        if (!final) return; /* 还没定局：继续显示「展开中…」，等下一次判定 */
         if (bodyTailTruncated(card)) {
           m.textContent = "［没取到全文，点此重试］";
           return;
@@ -1342,7 +1389,17 @@
         m.textContent = "［已显示全部内容］";
         m.classList.add("done");
         card.__wbwExpOk = 1;
-      }, 5000);
+        settled = true;
+      };
+      /* 主路径：同源接口直接取全文，不点页面。接口一回来就给结果。 */
+      const mid = midOf(card);
+      if (mid) fetchFullText(mid, true, settle);
+      /* 兜底：仍替源页面点一次（事件可能挂在父/子任一层） */
+      const targets = expandTargets(card);
+      if (targets.length) withTouchable(card, () => targets.forEach((n) => fireClick(n)));
+      [250, 700, 1400, 2400].forEach((ms) => setTimeout(render, ms));
+      setTimeout(() => settle(false), 900);
+      setTimeout(() => settle(true), 3600);
     });
     sec.appendChild(link);
   }
@@ -1630,6 +1687,18 @@
 
     /* 点赞入口随卡片内容一起刷新（按钮可能晚一轮才出现、已赞状态也可能变） */
     return true;
+  }
+
+  /* 用户点了「展开全文」、源页面确实展开了（出现「收起」）时，
+     接口可能没给全文（有的长文走的是另一套接口），
+     这时直接从展开后的正文重新抽一次，就地换掉这一条。 */
+  function adoptLatest(sec, card) {
+    try {
+      const fp = fingerprint(card);
+      if (!fp) return false;
+      if (fp.len > (sec.__wbwBodyLen || 0) + 2) return refreshSection(sec, card, fp);
+    } catch (e) {}
+    return false;
   }
 
   function buildSection(card, fp) {
